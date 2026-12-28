@@ -1,0 +1,40 @@
+import "../src/lib.wang" as pg;
+
+import "SessionFixturePort.wang" as fixture;
+
+@Test
+fn LocalPostgresParameterizedTransactions() {
+    // Dedicated ephemeral PostgreSQL fixture only. Temp table vanishes at close.
+    var session = pg.ConnectLocalTrust("127.0.0.1:" + fixture.Port(), "postgres", "wang", 2000);
+    Assert(session.Connected);
+    AssertEq(session.ReadyState, "idle");
+    Assert(!pg.CommitTransaction(session).Ok);
+    Assert(pg.ExecuteParameterized(session, "CREATE TEMP TABLE wang_session_test(id INT PRIMARY KEY, name TEXT)", List.New()).Ok);
+    Assert(pg.BeginTransaction(session).Ok);
+    Assert(!pg.BeginTransaction(session).Ok);
+    var parameters: List<pg.QueryParameter> = List.New();
+    parameters.Push(pg.TextParameter("1"));
+    parameters.Push(pg.TextParameter("王'; DROP TABLE wang_session_test;--"));
+    Assert(pg.ExecuteParameterized(session, "INSERT INTO wang_session_test VALUES ($1,$2)", parameters).Ok);
+    var selected = pg.ExecuteParameterized(session, "SELECT name FROM wang_session_test WHERE id=$1", [pg.TextParameter("1")]);
+    Assert(selected.Ok);
+    AssertEq(selected.Rows.Get(0).Get(0), "王'; DROP TABLE wang_session_test;--");
+    Assert(pg.RollbackTransaction(session).Ok);
+    AssertEq(session.ReadyState, "idle");
+    var empty = pg.ExecuteParameterized(session, "SELECT count(*) FROM wang_session_test", List.New());
+    Assert(empty.Ok && empty.Rows.Get(0).Get(0) == "0");
+    Assert(pg.BeginTransaction(session).Ok);
+    Assert(pg.ExecuteParameterized(session, "INSERT INTO wang_session_test VALUES ($1,$2)", parameters).Ok);
+    var duplicate = pg.ExecuteParameterized(session, "INSERT INTO wang_session_test VALUES ($1,$2)", parameters);
+    Assert(!duplicate.Ok && duplicate.Ready);
+    AssertEq(session.ReadyState, "failed_transaction");
+    Assert(!pg.CommitTransaction(session).Ok);
+    Assert(pg.RollbackTransaction(session).Ok);
+    Assert(pg.BeginTransaction(session).Ok);
+    Assert(pg.ExecuteParameterized(session, "INSERT INTO wang_session_test VALUES ($1,$2)", parameters).Ok);
+    Assert(pg.CommitTransaction(session).Ok);
+    var committed = pg.ExecuteParameterized(session, "SELECT count(*) FROM wang_session_test", List.New());
+    Assert(committed.Ok && committed.Rows.Get(0).Get(0) == "1");
+    pg.CloseSession(session);
+    Assert(!session.Connected);
+}

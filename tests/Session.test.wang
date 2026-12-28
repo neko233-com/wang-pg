@@ -1,0 +1,85 @@
+import "../src/lib.wang" as pg;
+
+fn ReadExact(socket: int64, count: int32) -> string {
+    var result = "";
+    while (result.Len() < count * 2) {
+        var chunk = Net.TcpRecvHex(socket, count - result.Len() / 2);
+        if (chunk == "") { return result; }
+        result += chunk;
+    }
+    return result;
+}
+fn ReadClientFrame(socket: int64) -> string {
+    var header = ReadExact(socket, 5);
+    if (header.Len() != 10) { return ""; }
+    // All fixture client messages are small (length < 128).
+    var length = header.Substr(8, 2);
+    var n: int32 = 0;
+    var i: int32 = 0;
+    while (i < 2) {
+        var c = length.Substr(i, 1);
+        n = n * 16 + "0123456789abcdef".IndexOf(c);
+        i += 1;
+    }
+    if (n < 4 || n > 127) { return ""; }
+    return header + ReadExact(socket, n - 4);
+}
+fn Fixture(address: Channel<string>, captured: Channel<string>, done: Channel<int>, mode: int32) {
+    var listener = Net.TcpListen("127.0.0.1:0");
+    address.Send(Net.LocalAddr(listener));
+    var socket = Net.TcpAccept(listener);
+    Net.SetTimeout(socket, 2000);
+    var startup = ReadExact(socket, pg.StartupMessage("test", "game").Len() / 2);
+    if (mode == 1) {
+        Net.TcpSendHex(socket, "520000000800000003"); // cleartext password requested
+        captured.Send(startup);
+    } else {
+        // AuthenticationOk, ParameterStatus(client_encoding, UTF8), BackendKeyData, Ready.
+        Net.TcpSendHex(socket, "520000000800000000" + "5300000019636c69656e745f656e636f64696e67005554463800" + "4b0000000c0000000100000002" + pg.ReadyForQuery());
+        var requests = "";
+        var i: int32 = 0;
+        while (i < 5) { requests += ReadClientFrame(socket); i += 1; }
+        captured.Send(startup + requests);
+        var columns: List<string> = List.New();
+        columns.Push("value");
+        var values: List<string> = List.New();
+        values.Push("x");
+        Net.TcpSendHex(socket, "3100000004" + "3200000004" + pg.RowDescription(columns) + pg.DataRow(values) + pg.CommandComplete("SELECT 1") + pg.ReadyForQuery());
+        ReadClientFrame(socket); // Terminate
+    }
+    Net.Close(socket);
+    Net.Close(listener);
+    done.Send(1);
+}
+@Test
+fn LocalTrustSessionExecutesParameterizedQuery() {
+    var address: Channel<string> = Channel.Create(1);
+    var capture: Channel<string> = Channel.Create(1);
+    var done: Channel<int> = Channel.Create(1);
+    wang func Fixture(address, capture, done, 0);
+    var session = pg.ConnectLocalTrust(address.Receive(), "test", "game", 2000);
+    Assert(session.Connected);
+    var parameters: List<pg.QueryParameter> = List.New();
+    parameters.Push(pg.TextParameter("x"));
+    var result = pg.ExecuteParameterized(session, "SELECT $1", parameters);
+    pg.CloseSession(session);
+    var expected = pg.ExtendedQuery("SELECT $1", parameters);
+    AssertEq(capture.Receive(), pg.StartupMessage("test", "game") + expected.Parse + expected.Bind + expected.Describe + expected.Execute + expected.Sync);
+    AssertEq(done.Receive(), 1);
+    Assert(result.Ok && result.Ready);
+    AssertEq(result.Rows.Get(0).Get(0), "x");
+    Assert(!session.Connected);
+}
+@Test
+fn LocalTrustRejectsAuthenticationAndRemoteAddress() {
+    Assert(!pg.ConnectLocalTrust("example.com:5432", "test", "game", 2000).Connected);
+    var address: Channel<string> = Channel.Create(1);
+    var capture: Channel<string> = Channel.Create(1);
+    var done: Channel<int> = Channel.Create(1);
+    wang func Fixture(address, capture, done, 1);
+    var session = pg.ConnectLocalTrust(address.Receive(), "test", "game", 2000);
+    Assert(!session.Connected);
+    AssertEq(session.Error, "unsupported_authentication");
+    AssertEq(capture.Receive(), pg.StartupMessage("test", "game"));
+    AssertEq(done.Receive(), 1);
+}

@@ -2,7 +2,7 @@
 
 English | [简体中文](README-CN.md)
 
-PostgreSQL wire codec: startup/query/password frames, SCRAM-SHA-256 client (RFC 7677 vector verified), simple-query text result decoding (RowDescription/DataRow/CommandComplete/ErrorResponse/ReadyForQuery). No TLS or socket client. Bounded extended-query text frame support is described below.
+PostgreSQL wire codec: startup/query/password frames, SCRAM-SHA-256 client (RFC 7677 vector verified), simple-query text result decoding (RowDescription/DataRow/CommandComplete/ErrorResponse/ReadyForQuery). Bounded extended-query frames and a loopback-only trust-authentication session are described below. No TLS.
 
 ## Bounded extended-query codec
 
@@ -25,6 +25,43 @@ explicitly. Do not use partial rows when `Ok` is false. Input hex is limited to
 Validation (Wang 1.0.9 macOS arm64):
 `wang test tests --strict -j 1` and `wang test tests --native --strict -j 1`
 each passed 9/9, including golden extended frames and mocked malformed/NULL
-responses. Existing live integration requires PostgreSQL on port 15432; the
-server was not running, so the live gate is not verified. No TLS or production
-driver claim.
+responses. That codec gate is now supplemented by the disposable PostgreSQL session gate below.
+
+## Local development session
+
+`ConnectLocalTrust(address, user, database, timeoutMilliseconds)` connects
+only to a literal IPv4 loopback address (127.0.0.1:port) and accepts
+AuthenticationOk only. It never sends a password. Check `Session.Connected`
+and `Session.Error` before use.
+
+`ExecuteParameterized(session, sql, parameters)` sends the unnamed extended
+query frames and reads a bounded response through ReadyForQuery. Use
+`TextParameter` and `NullParameter`, never interpolate data into SQL.
+`BeginTransaction`, `CommitTransaction`, and `RollbackTransaction` enforce
+the observed server transaction state (idle, transaction, failed_transaction);
+a failed transaction cannot be committed through this API. Check each result
+and call `CloseSession` when finished.
+
+This is a sequential development client, not a production remote database
+driver. It supports one result per query, localhost trust authentication,
+text parameters and results. No TLS, SCRAM login, pooling or concurrent
+session use. The underlying Net connect/receive/send operations may trap;
+the timeout is per socket I/O, not a total deadline. No real external
+database or passwords have been used.
+
+### Local acceptance
+
+Mac arm64, Wang 1.0.9:
+- `wang test tests --strict -j 1`: 11/11 VM.
+- `wang test tests --native --strict -j 1`: 11/11 native.
+- Disposable cached PostgreSQL 16 Alpine, bound only to loopback, 256 MiB
+  memory cap, 128 MiB tmpfs. Run the integration tests only against a
+  dedicated disposable fixture with empty database `wang`, user `postgres`,
+  trust authentication. Generate the ignored `integration/SessionFixturePort.wang`
+  exporting `pub fn Port() -> string { return "PORT"; }` using its assigned
+  loopback port. Then `wang test integration --strict -j 1` and
+  `wang test integration --native --strict -j 1`, each passed 2/2.
+  Remove that generated file and the fixture container afterward.
+  Verified actual Unicode text, SQL-injection-shaped parameter as data,
+  NULL, rollback, committed insert, and recovery from failed transaction.
+  No persistent table is created; tests use a session-local temporary table.

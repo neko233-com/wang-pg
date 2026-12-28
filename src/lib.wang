@@ -374,3 +374,169 @@ pub fn ExtendedQuery(sql: string, parameters: List<QueryParameter>) -> ExtendedF
         Sync: Message("53", "")
     };
 }
+
+// Development-only, sequential PostgreSQL TCP session. The entrypoint is
+// deliberately restricted to IPv4 loopback trust auth. No TLS or password.
+pub class Session {
+    Socket: int64;
+    Connected: bool;
+    Error: string;
+    ReadyState: string;
+    fn Abort(error: string) {
+        if (self.Connected) { Net.Close(self.Socket); }
+        self.Connected = false;
+        self.Error = error;
+        self.ReadyState = "";
+    }
+    fn SetReadyState(state: string) { self.ReadyState = state; }
+    fn Close() {
+        if (self.Connected) {
+            Net.TcpSendHex(self.Socket, TerminateMessage());
+            Net.Close(self.Socket);
+            self.Connected = false;
+            self.ReadyState = "";
+        }
+    }
+}
+class SessionFrame {
+    Ok: bool;
+    Error: string;
+    Kind: string;
+    Body: string;
+    Hex: string;
+}
+fn SessionReadExact(session: Session, count: int32) -> string {
+    var result = "";
+    while (result.Len() < count * 2) {
+        var chunk = Net.TcpRecvHex(session.Socket, count - result.Len() / 2);
+        if (chunk == "") { break; }
+        result += chunk;
+    }
+    return result;
+}
+fn SessionReadFrame(session: Session) -> SessionFrame {
+    var header = SessionReadExact(session, 5);
+    if (header.Len() != 10) { return new SessionFrame { Ok: false, Error: "truncated_header", Kind: "", Body: "", Hex: "" }; }
+    var length = ReadBE(header, 2, 4);
+    if (length < 4 || length > 2097152) { return new SessionFrame { Ok: false, Error: "invalid_frame_length", Kind: "", Body: "", Hex: "" }; }
+    var body = SessionReadExact(session, (length - 4) as int32);
+    if (body.Len() != (length - 4) * 2) { return new SessionFrame { Ok: false, Error: "truncated_body", Kind: "", Body: "", Hex: "" }; }
+    return new SessionFrame { Ok: true, Error: "", Kind: header.Substr(0, 2), Body: body, Hex: header + body };
+}
+fn AbortSession(session: Session, error: string) {
+    session.Abort(error);
+}
+fn ValidLocalAddress(address: string) -> bool {
+    if (!address.StartsWith("127.0.0.1:")) { return false; }
+    var portText = address.Substr(10, address.Len() - 10);
+    if (portText == "" || portText.Len() > 5) { return false; }
+    var i: int32 = 0;
+    var port: int32 = 0;
+    while (i < portText.Len()) {
+        var digit = "0123456789".IndexOf(portText.Substr(i, 1));
+        if (digit < 0) { return false; }
+        port = port * 10 + digit;
+        i += 1;
+    }
+    return port > 0 && port <= 65535;
+}
+fn ReadyState(body: string) -> string {
+    if (body == "49") { return "idle"; }
+    if (body == "54") { return "transaction"; }
+    if (body == "45") { return "failed_transaction"; }
+    return "";
+}
+pub fn ConnectLocalTrust(address: string, user: string, database: string, timeoutMilliseconds: int32) -> Session {
+    var session = new Session { Socket: 0, Connected: false, Error: "", ReadyState: "" };
+    if (!ValidLocalAddress(address) || user == "" || database == "" || user.Len() > 1024 || database.Len() > 1024 || user.Contains("\u{0000}") || database.Contains("\u{0000}") || timeoutMilliseconds < 1 || timeoutMilliseconds > 60000) {
+        session.Error = "invalid_local_connection_options";
+        return session;
+    }
+    session.Socket = Net.TcpConnect(address);
+    session.Connected = true;
+    Net.SetTimeout(session.Socket, timeoutMilliseconds);
+    Net.TcpSendHex(session.Socket, StartupMessage(user, database));
+    var authenticated = false;
+    var guard: int32 = 0;
+    while (guard < 128) {
+        guard += 1;
+        var frame = SessionReadFrame(session);
+        if (!frame.Ok) { AbortSession(session, frame.Error); return session; }
+        if (frame.Kind == "52") {
+            if (authenticated || frame.Body != "00000000") { AbortSession(session, "unsupported_authentication"); return session; }
+            authenticated = true;
+        } else if (frame.Kind == "5a") {
+            session.ReadyState = ReadyState(frame.Body);
+            if (!authenticated || session.ReadyState != "idle") { AbortSession(session, "invalid_startup_ready"); }
+            return session;
+        } else if (frame.Kind == "53" || frame.Kind == "4b" || frame.Kind == "4e") {
+            if (!authenticated) { AbortSession(session, "authentication_required"); return session; }
+        } else {
+            AbortSession(session, "startup_rejected"); return session;
+        }
+    }
+    AbortSession(session, "startup_message_limit");
+    return session;
+}
+pub fn CloseSession(session: Session) {
+    session.Close();
+}
+fn SessionFailure(error: string) -> Table {
+    return new Table { Ok: false, Columns: List.New(), Rows: List.New(), Nulls: List.New(), CommandTag: "", Ready: false, Error: error };
+}
+pub fn ExecuteParameterized(session: Session, sql: string, parameters: List<QueryParameter>) -> Table {
+    if (!session.Connected || session.ReadyState == "") { return SessionFailure("not_connected"); }
+    var frames = ExtendedQuery(sql, parameters);
+    if (!frames.Ok) { return SessionFailure(frames.Error); }
+    Net.TcpSendHex(session.Socket, frames.Parse + frames.Bind + frames.Describe + frames.Execute + frames.Sync);
+    var transcript = "";
+    var guard: int32 = 0;
+    while (guard < 4096) {
+        guard += 1;
+        var frame = SessionReadFrame(session);
+        if (!frame.Ok) { AbortSession(session, frame.Error); return SessionFailure(frame.Error); }
+        // Asynchronous notices and parameter status are deliberately ignored.
+        if (frame.Kind != "4e" && frame.Kind != "53") {
+            if (transcript.Len() + frame.Hex.Len() > 4194304) { AbortSession(session, "response_limit"); return SessionFailure("response_limit"); }
+            transcript += frame.Hex;
+        }
+        if (frame.Kind == "5a") {
+            var state = ReadyState(frame.Body);
+            if (state == "") { AbortSession(session, "invalid_ready"); return SessionFailure("invalid_ready"); }
+            var result = ParseSimpleQuery(transcript);
+            if (!result.Ready) { AbortSession(session, result.Error); return result; }
+            session.SetReadyState(state);
+            return result;
+        }
+    }
+    AbortSession(session, "query_message_limit");
+    return SessionFailure("query_message_limit");
+}
+
+pub fn BeginTransaction(session: Session) -> Table {
+    if (session.ReadyState != "idle") { return SessionFailure("transaction_not_idle"); }
+    var result = ExecuteParameterized(session, "BEGIN", List.New());
+    if (result.Ok && session.ReadyState != "transaction") {
+        AbortSession(session, "unexpected_transaction_state");
+        return SessionFailure("unexpected_transaction_state");
+    }
+    return result;
+}
+pub fn CommitTransaction(session: Session) -> Table {
+    if (session.ReadyState != "transaction") { return SessionFailure("transaction_not_committable"); }
+    var result = ExecuteParameterized(session, "COMMIT", List.New());
+    if (result.Ok && session.ReadyState != "idle") {
+        AbortSession(session, "unexpected_transaction_state");
+        return SessionFailure("unexpected_transaction_state");
+    }
+    return result;
+}
+pub fn RollbackTransaction(session: Session) -> Table {
+    if (session.ReadyState != "transaction" && session.ReadyState != "failed_transaction") { return SessionFailure("transaction_not_active"); }
+    var result = ExecuteParameterized(session, "ROLLBACK", List.New());
+    if (result.Ok && session.ReadyState != "idle") {
+        AbortSession(session, "unexpected_transaction_state");
+        return SessionFailure("unexpected_transaction_state");
+    }
+    return result;
+}

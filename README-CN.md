@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文
 
-PostgreSQL 线协议编解码：startup/query/password 帧、SCRAM-SHA-256 客户端（已用 RFC 7677 向量验证）、简单查询文本结果解码（RowDescription/DataRow/CommandComplete/ErrorResponse/ReadyForQuery）。不支持 TLS，也不含 socket 客户端。支持下文所述有界扩展查询文本帧。
+PostgreSQL 线协议编解码：startup/query/password 帧、SCRAM-SHA-256 客户端（已用 RFC 7677 向量验证）、简单查询文本结果解码（RowDescription/DataRow/CommandComplete/ErrorResponse/ReadyForQuery）。支持下文所述有界扩展查询文本帧与仅 loopback trust 认证的会话，不支持 TLS。
 
 ## 有界扩展查询编解码
 
@@ -17,5 +17,27 @@ ReadyForQuery。新增平行于 `Rows` 的 `Nulls` 矩阵，区分空字符串�
 仅接受小写十六进制；不支持的消息类型、多结果集和不合法数据会明确失败。
 `Ok` 为 false 时不要使用部分结果。输入限制为 4 Mi 十六进制字符；Bind 数据体限制为 2 Mi。
 
-Wang 1.0.9（macOS arm64）VM 和 Native 定向测试各 9/9 通过。现有真实服务测试
-依赖端口 15432 的 PostgreSQL，本机未启动该服务，因此不宣称真实数据库或生产级验收。
+Wang 1.0.9（macOS arm64）VM 和 Native 定向测试各 9/9 通过。该编解码测试现已补充下述一次性 PostgreSQL 会话验收。
+
+## 本机开发会话
+
+`ConnectLocalTrust(address, user, database, timeoutMilliseconds)` 仅支持明确
+127.0.0.1:port 的本机地址及 AuthenticationOk；不发送密码，使用前检查
+`Session.Connected` 和 `Session.Error`。
+
+`ExecuteParameterized(session, sql, parameters)` 发送匿名扩展查询帧并读取
+有界 ReadyForQuery 结果。通过 `TextParameter`、`NullParameter` 绑定数据，
+不要拼接 SQL。`BeginTransaction`、`CommitTransaction` 和
+`RollbackTransaction` 依据实际服务端状态管理事务；失败事务不可直接提交。
+检查每次结果并在使用完毕后 `CloseSession`。
+
+该实现是顺序本机开发客户端，不是生产远程驱动；单结果集、文本参数与结果，
+不支持 TLS、SCRAM 登录、连接池及并发复用。底层 Net I/O 可能 trap，
+timeoutMilliseconds 是每次 socket I/O 超时，并非总时限。
+
+Wang 1.0.9（macOS arm64）：本机 VM/Native 定向测试各 11/11；
+一次性 PostgreSQL 16 Alpine 容器（仅 loopback，256 MiB 内存、128 MiB tmpfs）
+真实集成 VM/Native 各 2/2。包含中文、SQL 注入形态参数按普通数据保存、
+NULL、回滚、提交、事务失败后的恢复。仅使用会话临时表。
+复现需专用一次性 trust 数据库，生成 ignored `integration/SessionFixturePort.wang`
+指定分配的端口，命令见英文 README；完成后删除该文件并停止容器。
