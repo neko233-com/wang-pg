@@ -1,0 +1,36 @@
+import "../src/lib.wang" as pg;
+
+@Test
+fn ParameterizedFramesKeepValuesSeparate() {
+    var params: List<pg.QueryParameter> = List.New();
+    params.Push(pg.TextParameter("x'; DROP TABLE t;--"));
+    params.Push(pg.NullParameter());
+    var encoded = pg.ExtendedQuery("SELECT $1, $2", params);
+    Assert(encoded.Ok);
+    AssertEq(encoded.Parse, "50000000150053454c4543542024312c202432000000");
+    Assert(encoded.Bind.StartsWith("42"));
+    Assert(encoded.Bind.Contains("00000013" + Crypto.HexEncode("x'; DROP TABLE t;--") + "ffffffff"));
+    AssertEq(encoded.Describe, "44000000065000");
+    AssertEq(encoded.Execute, "45000000090000000000");
+    AssertEq(encoded.Sync, "5300000004");
+}
+@Test
+fn DecodesNullAndRejectsMalformedFrames() {
+    var cols: List<string> = List.New();
+    cols.Push("empty"); cols.Push("missing");
+    var stream = pg.RowDescription(cols) + "440000000e000200000000ffffffff" + pg.CommandComplete("SELECT 1") + pg.ReadyForQuery();
+    var t = pg.ParseSimpleQuery(stream);
+    Assert(t.Ok);
+    Assert(t.Ready);
+    AssertEq(t.Rows.Get(0).Get(0), "");
+    Assert(!t.Nulls.Get(0).Get(0));
+    Assert(t.Nulls.Get(0).Get(1));
+    Assert(!pg.ParseSimpleQuery(pg.RowDescription(cols) + "440000000e0002000000024142ffff" + pg.ReadyForQuery()).Ok);
+    Assert(!pg.ParseSimpleQuery(pg.ReadyForQuery() + "00").Ok);
+    Assert(!pg.ParseSimpleQuery("5a00000005zz").Ok);
+}
+@Test
+fn RejectsEmbeddedNullInStatement() {
+    var params: List<pg.QueryParameter> = List.New();
+    Assert(!pg.ExtendedQuery("SELECT 1\u{0000}", params).Ok);
+}

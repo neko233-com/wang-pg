@@ -1,5 +1,5 @@
 // wang-pg — PostgreSQL wire codec: startup/query frames, SCRAM-SHA-256 client, simple query text results.
-// No TLS and no extended query protocol.
+// Includes bounded simple-query decoding and unnamed extended-query text frames. No socket or TLS layer.
 
 import baseenc;
 
@@ -169,83 +169,128 @@ pub class Table {
     Ok: bool;
     Columns: List<string>;
     Rows: List<List<string>>;
+    Nulls: List<List<bool>>;
     CommandTag: string;
     Ready: bool;
     Error: string;
 }
 
-fn ReadCString(hex: string, pos: int64) -> string {
-    var end: int64 = pos;
-    while (end + 2 <= hex.Len()) {
-        if (hex.Substr(end as int32, 2) == "00") { break; }
+fn CStringEnd(hex: string, start: int64, limit: int64) -> int64 {
+    var end = start;
+    while (end + 2 <= limit) {
+        if (hex.Substr(end as int32, 2) == "00") { return end; }
         end += 2;
     }
-    return Crypto.HexDecode(hex.Substr(pos as int32, (end - pos) as int32));
+    return -1;
 }
 
-// Decode the concatenated backend messages of a simple query response (hex dump).
+fn DecodeText(hex: string, start: int64, end: int64) -> string {
+    return Crypto.HexDecode(hex.Substr(start as int32, (end - start) as int32));
+}
+
+// A bounded, single-result text protocol stream ending in ReadyForQuery.
+// Null flags distinguish SQL NULL from empty string. Never interpret length
+// fields before verifying the full bounded frame and its exact field count.
 pub fn ParseSimpleQuery(hex: string) -> Table {
-    let columns: List<string> = List.New();
-    let rows: List<List<string>> = List.New();
-    var tag: string = "";
-    var ready: bool = false;
-    var err: string = "";
+    var columns: List<string> = List.New();
+    var rows: List<List<string>> = List.New();
+    var nulls: List<List<bool>> = List.New();
+    var tag = "";
+    var ready = false;
+    var err = "";
     var pos: int64 = 0;
-    while (pos + 10 <= hex.Len()) {
-        let mtype: string = hex.Substr(pos as int32, 2);
-        let mlen: int64 = ReadBE(hex, pos + 2, 4);
+    var described = false;
+    var completed = false;
+    if (hex.Len() % 2 != 0 || hex.Len() > 4194304) { err = "invalid_stream_size"; }
+    var h: int32 = 0;
+    while (err == "" && h < hex.Len()) {
+        if (!"0123456789abcdef".Contains(hex.Substr(h, 1))) { err = "invalid_hex"; }
+        h += 1;
+    }
+    while (err == "" && pos < hex.Len()) {
+        if (ready || pos + 10 > hex.Len()) { err = "truncated_or_trailing_message"; break; }
+        var mtype = hex.Substr(pos as int32, 2);
+        var mlen = ReadBE(hex, pos + 2, 4);
         if (mlen < 4) { err = "bad_message_length"; break; }
-        let body_start: int64 = pos + 10;
-        let body_end: int64 = body_start + (mlen - 4) * 2;
+        var body_start = pos + 10;
+        var body_end = body_start + (mlen - 4) * 2;
         if (body_end > hex.Len()) { err = "truncated_message"; break; }
         if (mtype == "54") {
-            let n: int64 = ReadBE(hex, body_start, 2);
-            var p: int64 = body_start + 4;
+            if (described || completed || body_start + 4 > body_end) { err = "invalid_row_description"; break; }
+            described = true;
+            var n = ReadBE(hex, body_start, 2);
+            var p = body_start + 4;
             var i: int64 = 0;
-            while (i < n && p < body_end) {
-                columns.Push(ReadCString(hex, p));
-                var name_end: int64 = p;
-                while (name_end < body_end && hex.Substr(name_end as int32, 2) != "00") { name_end += 2; }
-                p = name_end + 2 + 36;
+            while (i < n) {
+                var name_end = CStringEnd(hex, p, body_end);
+                if (name_end < 0 || name_end + 38 > body_end) { err = "invalid_row_description"; break; }
+                if (ReadBE(hex, name_end + 34, 2) != 0) { err = "unsupported_binary_column"; break; }
+                columns.Push(DecodeText(hex, p, name_end));
+                p = name_end + 38;
                 i += 1;
             }
+            if (p != body_end && err == "") { err = "invalid_row_description"; }
         } else if (mtype == "44") {
-            let n: int64 = ReadBE(hex, body_start, 2);
-            var p: int64 = body_start + 4;
-            let row: List<string> = List.New();
+            if (!described || completed || body_start + 4 > body_end) { err = "invalid_data_row"; break; }
+            var n = ReadBE(hex, body_start, 2);
+            if (n != columns.Len()) { err = "column_count_mismatch"; break; }
+            var p = body_start + 4;
+            var row: List<string> = List.New();
+            var flags: List<bool> = List.New();
             var i: int64 = 0;
-            while (i < n && p + 8 <= body_end) {
-                let flen: int64 = ReadBE(hex, p, 4);
+            while (i < n) {
+                if (p + 8 > body_end) { err = "truncated_field_length"; break; }
+                var flen = ReadBE(hex, p, 4);
                 p += 8;
-                if (flen < 0) { row.Push(""); }
-                else {
-                    row.Push(Crypto.HexDecode(hex.Substr(p as int32, (flen * 2) as int32)));
+                if (flen == 4294967295) {
+                    row.Push(""); flags.Push(true);
+                } else {
+                    if (flen > 2147483647 || p + flen * 2 > body_end) { err = "invalid_field_length"; break; }
+                    row.Push(DecodeText(hex, p, p + flen * 2)); flags.Push(false);
                     p += flen * 2;
                 }
                 i += 1;
             }
-            rows.Push(row);
+            if (err == "" && p != body_end) { err = "invalid_data_row"; }
+            if (err == "") { rows.Push(row); nulls.Push(flags); }
         } else if (mtype == "43") {
-            tag = ReadCString(hex, body_start);
+            var e = CStringEnd(hex, body_start, body_end);
+            if (completed || e < 0 || e + 2 != body_end) { err = "invalid_command_complete"; break; }
+            tag = DecodeText(hex, body_start, e);
+            completed = true;
         } else if (mtype == "45") {
-            var p: int64 = body_start;
-            while (p < body_end) {
-                let code: string = hex.Substr(p as int32, 2);
+            var p = body_start;
+            var serverError = "";
+            while (p < body_end && hex.Substr(p as int32, 2) != "00") {
+                var code = hex.Substr(p as int32, 2);
                 p += 2;
-                let msg: string = ReadCString(hex, p);
-                while (p < body_end && hex.Substr(p as int32, 2) != "00") { p += 2; }
-                p += 2;
-                if (code == "4d") { err = msg; }
+                var e = CStringEnd(hex, p, body_end);
+                if (e < 0) { break; }
+                if (code == "4d") { serverError = DecodeText(hex, p, e); }
+                p = e + 2;
+            }
+            if (p + 2 != body_end || hex.Substr(p as int32, 2) != "00") { err = "invalid_error_response"; break; }
+            err = serverError;
+            if (err == "") { err = "server_error"; }
+            // Consume exactly the immediately following ReadyForQuery when valid.
+            if (body_end + 12 == hex.Len() && hex.Substr(body_end as int32, 10) == "5a00000005") {
+                var status = hex.Substr((body_end + 10) as int32, 2);
+                ready = status == "49" || status == "54" || status == "45";
             }
         } else if (mtype == "5a") {
+            if (body_end - body_start != 2) { err = "invalid_ready"; break; }
+            var status = hex.Substr(body_start as int32, 2);
+            if (status != "49" && status != "54" && status != "45") { err = "invalid_ready"; break; }
             ready = true;
+        } else if (mtype == "31" || mtype == "32" || mtype == "6e" || mtype == "49") {
+            if (body_start != body_end) { err = "invalid_empty_message"; }
+        } else {
+            err = "unsupported_message";
         }
         pos = body_end;
     }
-    if (err != "") {
-        return new Table { Ok: false, Columns: columns, Rows: rows, CommandTag: tag, Ready: ready, Error: err };
-    }
-    return new Table { Ok: true, Columns: columns, Rows: rows, CommandTag: tag, Ready: ready, Error: "" };
+    if (err == "" && !ready) { err = "missing_ready"; }
+    return new Table { Ok: err == "", Columns: columns, Rows: rows, Nulls: nulls, CommandTag: tag, Ready: ready, Error: err };
 }
 
 fn Message(hex_type: string, body: string) -> string {
@@ -276,3 +321,56 @@ pub fn DataRow(values: List<string>) -> string {
 
 pub fn CommandComplete(tag: string) -> string { return Message("43", CString(tag)); }
 pub fn ReadyForQuery() -> string { return Message("5a", "49"); }
+
+pub class QueryParameter {
+    Value: string;
+    IsNull: bool;
+}
+pub class ExtendedFrames {
+    Ok: bool;
+    Error: string;
+    Parse: string;
+    Bind: string;
+    Describe: string;
+    Execute: string;
+    Sync: string;
+}
+pub fn TextParameter(value: string) -> QueryParameter {
+    return new QueryParameter { Value: value, IsNull: false };
+}
+pub fn NullParameter() -> QueryParameter {
+    return new QueryParameter { Value: "", IsNull: true };
+}
+fn InvalidExtended(error: string) -> ExtendedFrames {
+    return new ExtendedFrames { Ok: false, Error: error, Parse: "", Bind: "", Describe: "", Execute: "", Sync: "" };
+}
+// A bounded unnamed statement/portal, all text parameters and all text results.
+// SQL contains PostgreSQL placeholders ($1, $2, ...); values are framed in Bind,
+// never interpolated into SQL. The server determines inferred parameter OIDs.
+pub fn ExtendedQuery(sql: string, parameters: List<QueryParameter>) -> ExtendedFrames {
+    if (sql == "" || sql.Contains("\u{0000}") || sql.Len() > 1048576 || parameters.Len() > 65535) {
+        return InvalidExtended("invalid_statement_or_parameter_count");
+    }
+    var body = "00000000" + IntHexBE(parameters.Len(), 2);
+    var i: int32 = 0;
+    while (i < parameters.Len()) {
+        var param = parameters.Get(i);
+        if (param.IsNull) { body += "ffffffff"; }
+        else {
+            if (param.Value.Len() > 1048576 || param.Value.Contains("\u{0000}")) { return InvalidExtended("invalid_text_parameter"); }
+            var value = Crypto.HexEncode(param.Value);
+            body += IntHexBE(value.Len() / 2, 4) + value;
+        }
+        if (body.Len() > 2097152) { return InvalidExtended("bind_limit"); }
+        i += 1;
+    }
+    body += "0000";
+    return new ExtendedFrames {
+        Ok: true, Error: "",
+        Parse: Message("50", "00" + CString(sql) + "0000"),
+        Bind: Message("42", body),
+        Describe: Message("44", "5000"),
+        Execute: Message("45", "0000000000"),
+        Sync: Message("53", "")
+    };
+}
