@@ -1,5 +1,5 @@
 // wang-pg — PostgreSQL wire codec: startup/query frames, SCRAM-SHA-256 client, simple query text results.
-// Includes bounded simple-query decoding and unnamed extended-query text frames. No socket or TLS layer.
+// Includes bounded loopback trust/SCRAM sessions and unnamed text/binary extended query. No TLS.
 
 import baseenc;
 import utf8;
@@ -445,6 +445,7 @@ pub class Session {
     Connected: bool;
     Error: string;
     ReadyState: string;
+    ClientEncoding: string;
     TimeoutMs: int32;
     DeadlineUs: int64;
     Poll: bytes;
@@ -474,6 +475,16 @@ pub class Session {
         self.ReadyState = "";
     }
     fn SetReadyState(state: string) { self.ReadyState = state; }
+    fn ObserveParameterStatus(hex:string) {
+        const keyEnd=CStringEnd(hex,0,hex.Len());
+        if (keyEnd<0) { self.ClientEncoding=""; return; }
+        const valueEnd=CStringEnd(hex,keyEnd+2,hex.Len());
+        if (valueEnd<0 || valueEnd+2!=hex.Len()) { self.ClientEncoding=""; return; }
+        if (hex.Substr(0,keyEnd as int32)==Crypto.HexEncode("client_encoding")) {
+            const value=DecodeText(hex,keyEnd+2,valueEnd);
+            self.ClientEncoding=""; if (value.Ok) { self.ClientEncoding=value.Text; }
+        }
+    }
     fn Close() {
         if (self.Connected) {
             self.BeginOperation();
@@ -560,7 +571,7 @@ fn ReadyState(body: string) -> string {
     return "";
 }
 fn StartLocal(address: string, user: string, database: string, timeoutMilliseconds: int32) -> Session {
-    var session = new Session { Socket: 0, Connected: false, Error: "", ReadyState: "", TimeoutMs: timeoutMilliseconds, DeadlineUs: 0, Poll: Bytes.New(0) };
+    var session = new Session { Socket: 0, Connected: false, Error: "", ReadyState: "", ClientEncoding:"", TimeoutMs: timeoutMilliseconds, DeadlineUs: 0, Poll: Bytes.New(0) };
     if (!ValidLocalAddress(address) || user == "" || database == "" || user.Len() > 1024 || database.Len() > 1024 || user.Contains("\u{0000}") || database.Contains("\u{0000}") || timeoutMilliseconds < 1 || timeoutMilliseconds > 60000) {
         session.Error = "invalid_local_connection_options";
         return session;
@@ -592,6 +603,7 @@ pub fn ConnectLocalTrust(address: string, user: string, database: string, timeou
             return session;
         } else if (frame.Kind == "53" || frame.Kind == "4b" || frame.Kind == "4e") {
             if (!authenticated) { AbortSession(session, "authentication_required"); return session; }
+            if (frame.Kind=="53") { session.ObserveParameterStatus(frame.Body); }
         } else {
             AbortSession(session, "startup_rejected"); return session;
         }
@@ -635,7 +647,7 @@ fn AuthenticationText(hex: string) -> string {
 // cryptographically unpredictable nonce for every connection attempt.
 pub fn ConnectLocalScram(address: string, user: string, database: string, password: string, nonce: string, timeoutMilliseconds: int32) -> Session {
     if (!PrintableAscii(user, 1, 1024) || !PrintableAscii(password, 1, 1024) || !ValidNonce(nonce, 24, 128)) {
-        return new Session { Socket: 0, Connected: false, Error: "invalid_scram_options", ReadyState: "", TimeoutMs: timeoutMilliseconds, DeadlineUs: 0, Poll: Bytes.New(0) };
+        return new Session { Socket: 0, Connected: false, Error: "invalid_scram_options", ReadyState: "", ClientEncoding:"", TimeoutMs: timeoutMilliseconds, DeadlineUs: 0, Poll: Bytes.New(0) };
     }
     var session = StartLocal(address, user, database, timeoutMilliseconds);
     if (!session.Connected) { return session; }
@@ -675,6 +687,7 @@ pub fn ConnectLocalScram(address: string, user: string, database: string, passwo
             return session;
         } else if (frame.Kind == "53" || frame.Kind == "4b" || frame.Kind == "4e") {
             if (phase != 4) { AbortSession(session,"authentication_required"); return session; }
+            if (frame.Kind=="53") { session.ObserveParameterStatus(frame.Body); }
         } else { AbortSession(session,"startup_rejected"); return session; }
     }
     AbortSession(session,"startup_message_limit");
@@ -704,7 +717,8 @@ pub fn ExecuteParameterized(session: Session, sql: string, parameters: List<Quer
         guard += 1;
         var frame = SessionReadFrame(session);
         if (!frame.Ok) { AbortSession(session, frame.Error); return SessionUnknown(frame.Error); }
-        // Asynchronous notices and parameter status are deliberately ignored.
+        if (frame.Kind=="53") { session.ObserveParameterStatus(frame.Body); }
+        // Asynchronous notices and parameter status are omitted from transcript.
         if (frame.Kind != "4e" && frame.Kind != "53") {
             if (transcript.Len() + frame.Hex.Len() > 4194304) { AbortSession(session, "response_limit"); return SessionUnknown("response_limit"); }
             transcript += frame.Hex;
@@ -748,4 +762,240 @@ pub fn RollbackTransaction(session: Session) -> Table {
         return SessionUnknown("unexpected_transaction_state");
     }
     return result;
+}
+
+// Explicit binary parameter/result lane. OIDs are the PostgreSQL built-in
+// scalar types, never guessed from text or silently converted.
+pub class BinaryParameter {
+    Oid:int32; Data:bytes; IsNull:bool; Valid:bool;
+}
+fn BinaryParameterFailure() -> BinaryParameter {
+    return new BinaryParameter { Oid:0, Data:Bytes.New(0), IsNull:false, Valid:false };
+}
+fn BinaryOidWidth(oid:int32) -> int32 {
+    if (oid==16) { return 1; }
+    if (oid==21) { return 2; }
+    if (oid==23) { return 4; }
+    if (oid==20) { return 8; }
+    if (oid==17 || oid==25 || oid==1043 || oid==1042) { return -1; }
+    return 0;
+}
+fn SignedHexBE(value:int64,width:int32) -> string {
+    var result=""; var current=value;
+    for i in 0..width {
+        var byte=current%256; if (byte<0) { byte+=256; }
+        result=HexByte(byte)+result; current=(current-byte)/256;
+    }
+    return result;
+}
+fn BinaryIntParameter(oid:int32,value:int64) -> BinaryParameter {
+    const width=BinaryOidWidth(oid);
+    if ((width==2 && (value< -32768 || value>32767)) || (width==4 && (value< -2147483648 || value>2147483647)) || (width!=2 && width!=4 && width!=8)) { return BinaryParameterFailure(); }
+    return new BinaryParameter { Oid:oid, Data:Crypto.HexDecodeBytes(SignedHexBE(value,width)), IsNull:false, Valid:true };
+}
+pub fn Int16Parameter(value:int64) -> BinaryParameter { return BinaryIntParameter(21,value); }
+pub fn Int32Parameter(value:int64) -> BinaryParameter { return BinaryIntParameter(23,value); }
+pub fn Int64Parameter(value:int64) -> BinaryParameter { return BinaryIntParameter(20,value); }
+pub fn BoolParameter(value:bool) -> BinaryParameter {
+    var data=Bytes.New(1); if (value) { data[0]=1; }
+    return new BinaryParameter { Oid:16, Data:data, IsNull:false, Valid:true };
+}
+pub fn BinaryTextParameter(value:string) -> BinaryParameter {
+    if (value.Contains("\u{0000}") || value.AsBytes().Len()>65536) { return BinaryParameterFailure(); }
+    const data=value.AsBytes();
+    if (!utf8.valid(data)) { return BinaryParameterFailure(); }
+    return new BinaryParameter { Oid:25, Data:data, IsNull:false, Valid:true };
+}
+pub fn BytesParameter(value:bytes) -> BinaryParameter {
+    if (value.Len()>65536) { return BinaryParameterFailure(); }
+    const owned=value.Slice(0,value.Len());
+    return new BinaryParameter { Oid:17, Data:owned, IsNull:false, Valid:true };
+}
+pub fn BinaryNullParameter(oid:int32) -> BinaryParameter {
+    if (BinaryOidWidth(oid)==0) { return BinaryParameterFailure(); }
+    return new BinaryParameter { Oid:oid, Data:Bytes.New(0), IsNull:true, Valid:true };
+}
+fn BinaryParameterValid(parameter:BinaryParameter) -> bool {
+    const width=BinaryOidWidth(parameter.Oid);
+    if (!parameter.Valid || width==0 || parameter.Data.Len()>65536) { return false; }
+    if (parameter.IsNull) { return parameter.Data.Len()==0; }
+    if (width>0) { return parameter.Data.Len()==width && (parameter.Oid!=16 || parameter.Data[0]<=1); }
+    if (parameter.Oid==17) { return true; }
+    if (!utf8.valid(parameter.Data)) { return false; }
+    for b in 0..parameter.Data.Len() { if (parameter.Data[b]==0) { return false; } }
+    return true;
+}
+// Unnamed Parse declares explicit OIDs; one binary input format and one
+// binary output format apply to all bind parameters and result columns.
+pub fn ExtendedBinaryQuery(sql:string,parameters:List<BinaryParameter>) -> ExtendedFrames {
+    if (sql=="" || sql.Contains("\u{0000}") || sql.AsBytes().Len()>65536 || parameters.Len()>128) { return InvalidExtended("invalid_binary_query_limits"); }
+    var types=IntHexBE(parameters.Len(),2);
+    var bind="000000010001"+IntHexBE(parameters.Len(),2);
+    for i in 0..parameters.Len() {
+        const param=parameters.Get(i);
+        if (!BinaryParameterValid(param)) { return InvalidExtended("invalid_binary_parameter"); }
+        types+=IntHexBE(param.Oid,4);
+        if (param.IsNull) { bind+="ffffffff"; }
+        else { bind+=IntHexBE(param.Data.Len(),4)+Crypto.HexEncode(param.Data); }
+        if (bind.Len()>2097152) { return InvalidExtended("bind_limit"); }
+    }
+    bind+="00010001";
+    return new ExtendedFrames { Ok:true, Error:"", Parse:Message("50","00"+CString(sql)+types), Bind:Message("42",bind), Describe:Message("44","5000"), Execute:Message("45","0000000000"), Sync:Message("53","") };
+}
+pub class BinaryColumn {
+    Name:string; Oid:int32; Width:int32; TableOid:int64; Attribute:int32;
+}
+pub class BinaryCell {
+    Kind:string; Integer:int64; Boolean:bool; Text:string; Data:bytes;
+}
+pub class BinaryDescription { Ok:bool; Error:string; Columns:List<BinaryColumn>; }
+pub class BinaryRow { Ok:bool; Error:string; Values:List<BinaryCell>; }
+pub class BinaryTable { Ok:bool; Error:string; SqlState:string; UnknownOutcome:bool; Ready:bool; CommandTag:string; Columns:List<BinaryColumn>; Rows:List<List<BinaryCell>>; }
+fn InvalidBinaryDescription(reason:string) -> BinaryDescription { return new BinaryDescription { Ok:false, Error:reason, Columns:List.New() }; }
+fn InvalidBinaryRow(reason:string) -> BinaryRow { return new BinaryRow { Ok:false, Error:reason, Values:List.New() }; }
+fn BinaryTableFailure(reason:string,state:string,unknown:bool,ready:bool) -> BinaryTable {
+    return new BinaryTable { Ok:false, Error:reason, SqlState:state, UnknownOutcome:unknown, Ready:ready, CommandTag:"", Columns:List.New(), Rows:List.New() };
+}
+fn ByteUnsignedBE(data:bytes,offset:int32,width:int32) -> int64 {
+    var value:int64=0;
+    for i in 0..width { value=value*256+data[offset+i]; }
+    return value;
+}
+fn ByteSignedBE(data:bytes,offset:int32,width:int32) -> int64 {
+    var value=data[offset] as int64;
+    if (value>=128) { value-=256; }
+    for i in 1..width { value=value*256+data[offset+i]; }
+    return value;
+}
+fn ByteCStringEnd(data:bytes,offset:int32,maximum:int32) -> int32 {
+    var p=offset;
+    while (p<data.Len() && p-offset<=maximum) { if (data[p]==0) { return p; } p+=1; }
+    return -1;
+}
+pub fn DecodeBinaryDescription(body:bytes,maxColumns:int32) -> BinaryDescription {
+    if (maxColumns<1 || maxColumns>128 || body.Len()<2 || body.Len()>2097152) { return InvalidBinaryDescription("invalid_binary_description_size"); }
+    const count=ByteUnsignedBE(body,0,2) as int32;
+    if (count<1 || count>maxColumns) { return InvalidBinaryDescription("column_limit"); }
+    var columns:List<BinaryColumn> = List.New(); var offset:int32=2;
+    for i in 0..count {
+        const nameEnd=ByteCStringEnd(body,offset,1024);
+        if (nameEnd<0 || nameEnd>body.Len()-19) { return InvalidBinaryDescription("invalid_column_metadata"); }
+        const raw=body.Slice(offset,nameEnd); if (!utf8.valid(raw)) { return InvalidBinaryDescription("invalid_column_name_utf8"); }
+        const table=ByteUnsignedBE(body,nameEnd+1,4); const attribute=ByteSignedBE(body,nameEnd+5,2) as int32;
+        const oid=ByteUnsignedBE(body,nameEnd+7,4);
+        if (oid>2147483647) { return InvalidBinaryDescription("column_oid_unsupported"); }
+        const width=BinaryOidWidth(oid as int32); const declared=ByteSignedBE(body,nameEnd+11,2);
+        if (width==0) { return InvalidBinaryDescription("column_oid_unsupported"); }
+        if (declared!=width || ByteUnsignedBE(body,nameEnd+17,2)!=1) { return InvalidBinaryDescription("invalid_column_format"); }
+        columns.Push(new BinaryColumn { Name:raw.AsString(), Oid:oid as int32, Width:width, TableOid:table, Attribute:attribute });
+        offset=nameEnd+19;
+    }
+    if (offset!=body.Len()) { return InvalidBinaryDescription("trailing_column_metadata"); }
+    return new BinaryDescription { Ok:true, Error:"", Columns:columns };
+}
+pub fn DecodeBinaryRow(body:bytes,columns:List<BinaryColumn>) -> BinaryRow {
+    if (columns.Len()<1 || columns.Len()>128 || body.Len()<2 || body.Len()>2097152 || ByteUnsignedBE(body,0,2)!=columns.Len()) { return InvalidBinaryRow("invalid_binary_row_count"); }
+    var values:List<BinaryCell> = List.New(); var offset:int32=2;
+    for i in 0..columns.Len() {
+        const column=columns.Get(i); const width=BinaryOidWidth(column.Oid);
+        if (width==0 || width!=column.Width || offset>body.Len()-4) { return InvalidBinaryRow("invalid_binary_column"); }
+        const size=ByteSignedBE(body,offset,4); offset+=4;
+        if (size==-1) {
+            values.Push(new BinaryCell { Kind:"null", Integer:0, Boolean:false, Text:"", Data:Bytes.New(0) }); continue;
+        }
+        if (size<0 || size>body.Len()-offset || (width>0 && width!=size)) { return InvalidBinaryRow("invalid_binary_field_length"); }
+        var cell=new BinaryCell { Kind:"", Integer:0, Boolean:false, Text:"", Data:Bytes.New(0) };
+        if (column.Oid==16) {
+            if (body[offset]>1) { return InvalidBinaryRow("invalid_binary_boolean"); }
+            cell.Kind="bool"; cell.Boolean=body[offset]==1;
+        } else if (width>0) { cell.Kind="int64"; cell.Integer=ByteSignedBE(body,offset,width); }
+        else {
+            const raw=body.Slice(offset,offset+(size as int32));
+            if (column.Oid==17) { cell.Kind="bytes"; cell.Data=raw; }
+            else {
+                if (!utf8.valid(raw)) { return InvalidBinaryRow("invalid_binary_text_utf8"); }
+                for j in 0..raw.Len() { if (raw[j]==0) { return InvalidBinaryRow("invalid_binary_text_nul"); } }
+                cell.Kind="string"; cell.Text=raw.AsString();
+            }
+        }
+        values.Push(cell); offset+=size as int32;
+    }
+    if (offset!=body.Len()) { return InvalidBinaryRow("trailing_binary_row_bytes"); }
+    return new BinaryRow { Ok:true, Error:"", Values:values };
+}
+// Server error fields are parsed only to a fixed SQLSTATE; don't disclose
+// potentially sensitive SQL or values embedded in the server's prose.
+fn BinaryErrorState(body:bytes) -> string {
+    var offset:int32=0; var state="";
+    while (offset<body.Len()) {
+        if (body[offset]==0) { if (offset+1==body.Len()) { return state; } return ""; }
+        const code=body[offset]; offset+=1;
+        const end=ByteCStringEnd(body,offset,65536);
+        if (end<0) { return ""; }
+        if (code==67) {
+            if (state!="" || end-offset!=5) { return ""; }
+            const raw=body.Slice(offset,end);
+            for i in 0..raw.Len() { const b=raw[i]; if (!((b>=48 && b<=57) || (b>=65 && b<=90))) { return ""; } }
+            state=raw.AsString();
+        }
+        offset=end+1;
+    }
+    return "";
+}
+fn AbortBinary(session:Session,reason:string) -> BinaryTable {
+    AbortSession(session,reason); return BinaryTableFailure(reason,"",true,false);
+}
+// Bound every incoming byte (including ignored notices) and every frame; only
+// acknowledge a command after its exact ReadyForQuery and state. No partial rows.
+pub fn ExecuteBinary(session:Session,sql:string,parameters:List<BinaryParameter>,maxColumns:int32,maxRows:int32,maxReplyBytes:int32) -> BinaryTable {
+    if (!session.Connected || session.ReadyState=="") { return BinaryTableFailure("not_connected","",false,false); }
+    if (session.ClientEncoding!="UTF8") { return BinaryTableFailure("utf8_client_encoding_required","",false,false); }
+    if (maxColumns<1 || maxColumns>128 || maxRows<1 || maxRows>4096 || maxReplyBytes<128 || maxReplyBytes>2097152) { return BinaryTableFailure("invalid_binary_limits","",false,false); }
+    const frames=ExtendedBinaryQuery(sql,parameters);
+    if (!frames.Ok) { return BinaryTableFailure(frames.Error,"",false,false); }
+    session.BeginOperation();
+    if (!SendSessionHex(session,frames.Parse+frames.Bind+frames.Describe+frames.Execute+frames.Sync)) { return AbortBinary(session,SessionTransportError(session,"query_send_failed")); }
+    var columns:List<BinaryColumn> = List.New(); var rows:List<List<BinaryCell>> = List.New();
+    var phase:int32=0; var remaining=maxReplyBytes; var tag=""; var sqlState="";
+    for guard in 0..4096 {
+        if (remaining<5) { return AbortBinary(session,"response_limit"); }
+        const frame=SessionReadFrameBounded(session,remaining-1);
+        if (!frame.Ok) { return AbortBinary(session,frame.Error); }
+        remaining-=frame.Hex.Len()/2;
+        if (frame.Kind=="53") { session.ObserveParameterStatus(frame.Body); if (session.ClientEncoding!="UTF8") { return AbortBinary(session,"client_encoding_changed"); } continue; }
+        if (frame.Kind=="4e") { continue; }
+        const body=Crypto.HexDecodeBytes(frame.Body);
+        if (frame.Kind=="5a") {
+            const state=ReadyState(frame.Body);
+            if (state=="" || (phase!=4 && phase!=5)) { return AbortBinary(session,"invalid_binary_ready"); }
+            session.SetReadyState(state);
+            if (phase==5) { return BinaryTableFailure("server_error",sqlState,false,true); }
+            return new BinaryTable { Ok:true, Error:"", SqlState:"", UnknownOutcome:false, Ready:true, CommandTag:tag, Columns:columns, Rows:rows };
+        }
+        if (frame.Kind=="45" && phase<4) {
+            sqlState=BinaryErrorState(body); if (sqlState=="") { return AbortBinary(session,"invalid_binary_server_error"); }
+            phase=5; continue;
+        }
+        if (phase==0 && frame.Kind=="31" && body.Len()==0) { phase=1; continue; }
+        if (phase==1 && frame.Kind=="32" && body.Len()==0) { phase=2; continue; }
+        if (phase==2 && frame.Kind=="54") {
+            const description=DecodeBinaryDescription(body,maxColumns);
+            if (!description.Ok) { return AbortBinary(session,description.Error); }
+            columns=description.Columns; phase=3; continue;
+        }
+        if (phase==2 && frame.Kind=="6e" && body.Len()==0) { phase=3; continue; }
+        if (phase==3 && frame.Kind=="44") {
+            if (rows.Len()>=maxRows) { return AbortBinary(session,"row_limit"); }
+            const row=DecodeBinaryRow(body,columns);
+            if (!row.Ok) { return AbortBinary(session,row.Error); }
+            rows.Push(row.Values); continue;
+        }
+        if (phase==3 && frame.Kind=="43") {
+            const end=ByteCStringEnd(body,0,1024);
+            if (end<1 || end+1!=body.Len() || !utf8.valid(body.Slice(0,end))) { return AbortBinary(session,"invalid_binary_command_tag"); }
+            tag=body.Slice(0,end).AsString(); phase=4; continue;
+        }
+        return AbortBinary(session,"unexpected_binary_query_message");
+    }
+    return AbortBinary(session,"query_message_limit");
 }

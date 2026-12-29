@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文
 
-PostgreSQL 线协议编解码：startup/query/password 帧、SCRAM-SHA-256 客户端（已用 RFC 7677 向量验证）、简单查询文本结果解码（RowDescription/DataRow/CommandComplete/ErrorResponse/ReadyForQuery）。支持下文所述有界扩展查询文本帧与仅 loopback trust 认证的会话，不支持 TLS。
+PostgreSQL 线协议编解码：startup/query/password 帧、SCRAM-SHA-256 客户端（已用 RFC 7677 向量验证）、简单查询文本结果解码（RowDescription/DataRow/CommandComplete/ErrorResponse/ReadyForQuery）。支持下文所述有界文本/二进制扩展查询帧与仅 loopback trust/SCRAM 认证的会话，不支持 TLS。
 
 ## 有界扩展查询编解码
 
@@ -55,3 +55,37 @@ NULL、回滚、提交、事务失败后的恢复。仅使用会话临时表。
 2026-12-29：新增连接/握手和单次查询绝对传输截止时间，发送后故障 UnknownOutcome=true 并关闭连接，不重试、不声称服务端回滚；有效 ErrorResponse+ReadyForQuery 是已知失败。Mac arm64 严格 VM/native 各 16/16，独立 PostgreSQL16.16 真实 VM/AOT 验证事务、重复键错误及客户端超时。
 
 严格所有权修正：操作时限及轮询缓冲修改置于 Session 所有者内。严格包及会话调用者检查通过，受影响本机会话 VM/Native 各 5 项通过（SCRAM 拒绝、参数查询、启动/查询时限）。此前真实 PG16 回执仍单独记录，本次仅所有权修改未重跑真实服务。
+
+## 显式有界二进制扩展查询
+
+`ExtendedBinaryQuery` 在 Parse 声明精确内置 OID，Bind 使用二进制
+参数/结果格式；可信 SQL 模板不拼接值。支持 `Int16Parameter`(21)、
+`Int32Parameter`(23)、`Int64Parameter`(20)、`BoolParameter`(16)、
+`BinaryTextParameter`(25)、`BytesParameter`(17)、`BinaryNullParameter(oid)`。
+SQL/单值 64 KiB、128 参数、Bind 1 MiB，执行前范围/UTF-8/NUL 校验。
+
+`ExecuteBinary(session,sql,parameters,maxColumns,maxRows,maxReplyBytes)`
+要求已观察服务端 UTF8 client encoding 的可信本地连接；编码变化被跟踪，
+不符合则拒绝或关闭。结果元数据保留名称、OID、table OID、attribute、width；
+`BinaryCell.Kind` 区分 signed int64、bool、UTF-8 text/varchar/char、
+任意 bytea（含 NUL）、NULL、空文本/空 bytes。纯解码器
+`DecodeBinaryDescription`、`DecodeBinaryRow` 拒绝畸形及不支持类型。
+decimal/float/date/time/UUID/arrays/未知 OID 不静默转换。
+
+调用者上限 1–128 列、1–4096 行、128 B–2 MiB 回复总量（含 notice/status）、
+4096 帧和每次操作截止时间；精确校验 Parse/Bind/Describe/Command/Ready
+顺序。无部分结果；正确 SQLSTATE 与 ReadyForQuery 形成已知服务端错误，
+不暴露服务器原始 SQL/参数内容并保留事务状态；尝试派发后畸形/超限/超时
+或不支持类型则关闭且 `UnknownOutcome=true`，不重放。执行前错误
+明确未派发。原文本方法和事务辅助仍可使用。不支持通用 SQL 类型、
+COPY、cursor、多结果集、远程/TLS 或生产跨平台保证。
+
+真实独立 PostgreSQL 16.16 ARM64 Kiri（1 CPU/256 MiB，动态本地端口，
+临时 SCRAM 凭据及新 nonce）Mac VM/native AOT 均通过：signed 整数最小值、
+双 boolean、UTF-8、raw bytea 含 NUL/非 UTF-8、空文本/空 bytea 与 NULL、
+OID 元数据、INSERT RETURNING、SQLSTATE 23505 已知失败事务与回滚、
+确认提交后读取、执行前非法参数、不支持 OID、列/行/字节上限及有界
+1 秒截止时间中断 3 秒查询、显式新连接。新增 3 测试（含 11 个 TCP
+场景）及相邻 5 会话测试 VM/native 通过；严格 ownership。仅清理
+自己的临时容器与构建，未接触用户数据库。无 TLS/远程/WBC/Linux
+原生生产结论。

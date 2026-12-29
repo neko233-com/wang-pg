@@ -2,7 +2,7 @@
 
 English | [简体中文](README-CN.md)
 
-PostgreSQL wire codec: startup/query/password frames, SCRAM-SHA-256 client (RFC 7677 vector verified), simple-query text result decoding (RowDescription/DataRow/CommandComplete/ErrorResponse/ReadyForQuery). Bounded extended-query frames and a loopback-only trust-authentication session are described below. No TLS.
+PostgreSQL wire codec: startup/query/password frames, SCRAM-SHA-256 client (RFC 7677 vector verified), simple-query text result decoding (RowDescription/DataRow/CommandComplete/ErrorResponse/ReadyForQuery). Bounded text and explicit binary extended-query frames plus loopback-only trust/SCRAM sessions are described below. No TLS.
 
 ## Bounded extended-query codec
 
@@ -147,3 +147,62 @@ outcome/closed connection. Exact owned container and scratch removed.
 No real external database or cross-platform production claim.
 
 Strict ownership follow-up: operation deadline and poll buffer mutation remain inside the Session owner. Strict package and session consumer checks pass; five affected local session VM/native tests each (SCRAM negatives, parameterized query, startup/query deadline) pass. Previous actual PG16 proof remains separately scoped; no new service gate was run for this owner-only change.
+
+## Explicit bounded binary extended query
+
+`ExtendedBinaryQuery(sql, parameters)` declares exact built-in OIDs in Parse
+and binary parameter/result format in Bind, with trusted SQL templates and
+unnamed statement/portal. Constructors: `Int16Parameter` (OID 21),
+`Int32Parameter` (23), `Int64Parameter` (20), `BoolParameter` (16),
+`BinaryTextParameter` (25), `BytesParameter` (17) and
+`BinaryNullParameter(oid)` for a supported explicit type. Range/UTF-8/NUL
+validation precedes dispatch; 64 KiB SQL/value each, ≤128 parameters and 1 MiB
+Bind body. Values never interpolate into SQL.
+
+`ExecuteBinary(session, sql, parameters, maxColumns, maxRows, maxReplyBytes)`
+requires the existing trusted loopback session with observed UTF8 client encoding.
+Changes to client encoding are tracked; a non-UTF8/unknown session rejects
+binary admission, and drift during a binary operation closes. Supports exact
+signed int16/int32/int64, bool, UTF-8 text/varchar/char and arbitrary bytea
+including NUL. Result `BinaryTable` exposes ordered metadata (OID, table OID,
+attribute, width, name), `BinaryCell.Kind` and typed `Integer/Boolean/Text/Data`
+fields; null, empty text and empty bytea differ. Pure
+`DecodeBinaryDescription(bytes,maxColumns)` and
+`DecodeBinaryRow(bytes,columns)` reject malformed/unsupported metadata, row
+length or format. Decimal/float/date/time/UUID/arrays/unknown OIDs are not
+silently converted. No statement cache, cursor, COPY or multiple results.
+
+Caller bounds 1–128 columns, 1–4096 rows and 128 B–2 MiB total reply bytes
+(including ignored notices and status messages) plus 4096 frame cap and one
+session operation deadline. ParseComplete/BindComplete/Describe/rows/
+CommandComplete/ReadyForQuery sequence is checked; no partial result on any
+error. Valid ErrorResponse with exact five-character SQLSTATE followed by
+valid ReadyForQuery is known, keeps the session synchronized and updates
+transaction state; only SQLSTATE and fixed error, not raw server SQL or values,
+are exposed. Anything malformed/unsupported/timed out after attempted dispatch
+has `UnknownOutcome=true` and closes; local failures dispatch nothing. Never
+automatically replay a write; use fresh explicitly authorized connection to
+reconcile. Existing text lane and transaction helpers remain available.
+
+```wang
+const result = pg.ExecuteBinary(session, "SELECT name,payload FROM players WHERE id=$1",
+    [pg.Int64Parameter(7)], 8, 4, 65536);
+if (result.Ok && result.Rows.Len() == 1) {
+    Io.Println(result.Rows.Get(0).Get(0).Text);
+}
+```
+
+Actual fresh cached PostgreSQL 16.16 ARM64 Kiri (one CPU/256 MiB, random
+localhost-only forwarding, synthetic SCRAM credentials and fresh nonces) passed
+Mac VM and standalone native AOT: binary signed integer minima, both booleans,
+UTF-8, raw bytea including NUL/non-UTF8, empty text/bytea versus NULL, exact OID
+metadata, typed INSERT RETURNING, known SQLSTATE 23505/failed transaction and
+rollback, committed typed row independently read, local invalid parameter,
+unsupported OID, column/row/byte caps, a 1-second deadline interrupting a
+3-second supported typed query, and explicit fresh reconnect. Three new focused
+tests (pure encoders/decoders and 11 TCP peer modes) plus five affected session
+tests pass VM/native; strict package and fixture ownership pass. Compiler
+SHA-256 `a07d69617215e8ba6902e0a78f96b1e49d2690b4ef3b164448dd558963137a06`.
+`integration/RunBinarySession.sh` removes only its disposable container and
+build scratch; no live user database touched. No TLS, remote, WBC, Linux
+native or production acceptance claim.

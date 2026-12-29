@@ -1,0 +1,47 @@
+// Disposable localhost PostgreSQL only, with fresh synthetic credentials/nonces.
+import "../src/lib.wang" as pg;
+fn main() {
+    const args=Os.Args(); AssertEq(args.Len(),9);
+    const address="127.0.0.1:"+args[0]; const password=args[1];
+    const session=pg.ConnectLocalScram(address,"postgres","wang",password,args[2],2000);
+    Assert(session.Connected); AssertEq(session.ClientEncoding,"UTF8");
+    var parameters:List<pg.BinaryParameter> = List.New();
+    parameters.Push(pg.Int16Parameter(-32768)); parameters.Push(pg.Int32Parameter(-2147483648)); parameters.Push(pg.Int64Parameter(-9223372036854775807-1)); parameters.Push(pg.BoolParameter(true)); parameters.Push(pg.BinaryTextParameter("英雄茶")); parameters.Push(pg.BytesParameter(Crypto.HexDecodeBytes("00ff78"))); parameters.Push(pg.BinaryTextParameter("")); parameters.Push(pg.BinaryNullParameter(25)); parameters.Push(pg.BoolParameter(false)); parameters.Push(pg.BytesParameter(Bytes.New(0))); parameters.Push(pg.BinaryNullParameter(17));
+    const result=pg.ExecuteBinary(session,"SELECT $1 AS small,$2 AS normal,$3 AS big,$4 AS flag,$5 AS name,$6 AS raw,$7 AS empty,$8 AS missing,$9 AS disabled,$10 AS empty_bytes,$11 AS missing_bytes",parameters,16,4,65536);
+    if (!result.Ok) { Io.Println(result.Error); }
+    Assert(result.Ok && result.Ready && !result.UnknownOutcome); AssertEq(result.Columns.Len(),11); AssertEq(result.Rows.Len(),1);
+    const row=result.Rows.Get(0); AssertEq(row.Get(0).Integer,-32768); AssertEq(row.Get(1).Integer,-2147483648); AssertEq(row.Get(2).Integer,-9223372036854775807-1); Assert(row.Get(3).Boolean); AssertEq(row.Get(4).Text,"英雄茶"); AssertEq(Crypto.HexEncode(row.Get(5).Data),"00ff78"); AssertEq(row.Get(6).Kind,"string"); AssertEq(row.Get(6).Text,""); AssertEq(row.Get(7).Kind,"null"); Assert(!row.Get(8).Boolean); AssertEq(row.Get(9).Kind,"bytes"); AssertEq(row.Get(9).Data.Len(),0); AssertEq(row.Get(10).Kind,"null");
+    AssertEq(result.Columns.Get(2).Oid,20); AssertEq(result.Columns.Get(2).Name,"big");
+    Assert(pg.ExecuteBinary(session,"CREATE TEMP TABLE binary_fixture(id BIGINT PRIMARY KEY, name TEXT, payload BYTEA)",List.New(),4,4,65536).Ok);
+    Assert(pg.BeginTransaction(session).Ok);
+    var insert:List<pg.BinaryParameter> = List.New(); insert.Push(pg.Int64Parameter(7)); insert.Push(pg.BinaryTextParameter("O'Brien 茶")); insert.Push(pg.BytesParameter(Crypto.HexDecodeBytes("00ff")));
+    const written=pg.ExecuteBinary(session,"INSERT INTO binary_fixture VALUES($1,$2,$3) RETURNING name,payload",insert,4,2,65536);
+    Assert(written.Ok && written.CommandTag=="INSERT 0 1"); AssertEq(written.Rows.Get(0).Get(0).Text,"O'Brien 茶"); AssertEq(Crypto.HexEncode(written.Rows.Get(0).Get(1).Data),"00ff");
+    const duplicate=pg.ExecuteBinary(session,"INSERT INTO binary_fixture VALUES($1,$2,$3)",insert,4,2,65536);
+    Assert(!duplicate.Ok && duplicate.Ready && !duplicate.UnknownOutcome && session.Connected); AssertEq(duplicate.SqlState,"23505"); AssertEq(duplicate.Error,"server_error"); AssertEq(session.ReadyState,"failed_transaction"); Assert(pg.RollbackTransaction(session).Ok);
+    const count=pg.ExecuteBinary(session,"SELECT COUNT(*) FROM binary_fixture",List.New(),4,2,65536); Assert(count.Ok); AssertEq(count.Rows.Get(0).Get(0).Integer,0);
+    Assert(pg.BeginTransaction(session).Ok); Assert(pg.ExecuteBinary(session,"INSERT INTO binary_fixture VALUES($1,$2,$3)",insert,4,2,65536).Ok); Assert(pg.CommitTransaction(session).Ok);
+    const confirmed=pg.ExecuteBinary(session,"SELECT name FROM binary_fixture WHERE id=$1",[pg.Int64Parameter(7)],4,2,65536); Assert(confirmed.Ok); AssertEq(confirmed.Rows.Get(0).Get(0).Text,"O'Brien 茶");
+    const rejected=pg.ExecuteBinary(session,"SELECT $1",[pg.Int16Parameter(32768)],4,2,65536); Assert(!rejected.Ok && !rejected.UnknownOutcome && session.Connected);
+    pg.CloseSession(session);
+
+    const unsupported=pg.ConnectLocalScram(address,"postgres","wang",password,args[3],2000); Assert(unsupported.Connected);
+    const decimal=pg.ExecuteBinary(unsupported,"SELECT 1.23::numeric",List.New(),4,2,65536);
+    Assert(!decimal.Ok && decimal.UnknownOutcome && !unsupported.Connected && decimal.Rows.Len()==0); AssertEq(decimal.Error,"column_oid_unsupported");
+    const rowcap=pg.ConnectLocalScram(address,"postgres","wang",password,args[4],2000); Assert(rowcap.Connected);
+    const tooMany=pg.ExecuteBinary(rowcap,"SELECT generate_series(1,3)",List.New(),4,2,65536);
+    Assert(!tooMany.Ok && tooMany.UnknownOutcome && !rowcap.Connected && tooMany.Rows.Len()==0); AssertEq(tooMany.Error,"row_limit");
+    const bytescap=pg.ConnectLocalScram(address,"postgres","wang",password,args[5],2000); Assert(bytescap.Connected);
+    const tooLarge=pg.ExecuteBinary(bytescap,"SELECT repeat('x',1024)",List.New(),4,2,128);
+    Assert(!tooLarge.Ok && tooLarge.UnknownOutcome && !bytescap.Connected && tooLarge.Rows.Len()==0);
+    const slow=pg.ConnectLocalScram(address,"postgres","wang",password,args[6],1000); Assert(slow.Connected);
+    const started=Time.NowUs();
+    const timeout=pg.ExecuteBinary(slow,"SELECT 1::int4 FROM pg_sleep(3)",List.New(),4,2,65536);
+    Assert(!timeout.Ok && timeout.UnknownOutcome && !slow.Connected); AssertEq(timeout.Error,"timeout"); Assert(Time.NowUs()-started>=800000 && Time.NowUs()-started<5000000);
+    const fresh=pg.ConnectLocalScram(address,"postgres","wang",password,args[7],2000); Assert(fresh.Connected);
+    const okay=pg.ExecuteBinary(fresh,"SELECT $1",[pg.Int64Parameter(42)],4,2,65536); Assert(okay.Ok); AssertEq(okay.Rows.Get(0).Get(0).Integer,42);
+    pg.CloseSession(fresh);
+    const colcap=pg.ConnectLocalScram(address,"postgres","wang",password,args[8],2000); Assert(colcap.Connected);
+    const tooWide=pg.ExecuteBinary(colcap,"SELECT 1,2",List.New(),1,2,65536); Assert(!tooWide.Ok && tooWide.UnknownOutcome && !colcap.Connected && tooWide.Rows.Len()==0); AssertEq(tooWide.Error,"column_limit");
+    Io.Println("PostgreSQL actual SCRAM typed binary OIDs, rows, transaction and bounded recovery passed");
+}
