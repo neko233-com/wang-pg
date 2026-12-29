@@ -9,8 +9,8 @@ description: "Use PostgreSQL local wire protocol, bounded SCRAM startup, paramet
 Use the exact package API, not a guessed standard-library equivalent.
 
 - Package: `wang-pg`, manifest version `0.1.0`, entry `src/lib.wang`.
-- Source revision: `1e58cdfd97db51c6b47eac2785d0862d9c297c1d` (reviewed source, not a release tag).
-- Catalog source evidence: `1e58cdfd97db51c6b47eac2785d0862d9c297c1d` (historical proof may differ from the source revision).
+- Source revision: `0bc14d1b436ed2577380da9dcd0f9f06c6de4f24` (reviewed source, not a release tag).
+- Catalog source evidence: `6d079526be2438a5bb7c72bd40f890bd50db1381` (historical proof may differ from the source revision).
 - Declared dependency aliases: none. Preserve a checked lock and the configured shared cache.
 - Read `wang.toml`, `src/lib.wang`, and `README.md` before implementing a consumer; exact signatures and limitations live there. Relative imports are case-sensitive.
 - For a new consumer, the named-ref descriptor is `pg = { git = "https://github.com/neko233-com/wang-pg", branch = "main" }` under `[dependencies]`. Verify the resolved commit against the source you reviewed and retain its exact lock. Import with `import pg;`. Do not silently update an existing lock.
@@ -25,6 +25,7 @@ Use the exact package API, not a guessed standard-library equivalent.
 - Use finite Float32Parameter/Float64Parameter and matching BinaryCell typed fields for exact IEEE bits; DateDaysParameter uses signed days since 2000-01-01; NumericParameter/DecodeBinaryNumeric preserve exact decimal Text/NumericScale with ≤1000 expanded digits. Inspect Kind and TypeModifier; server typmod may round independently. Run integration/RunNumericSession.sh against only own disposable cached PG.
 - Root SessionTransport is a trusted adapter seam. Optional tls child (tls/.agents/skills/wang-pg-tls/SKILL.md) requires exact SSLRequest S, supplied trusted DER CA/name, then SCRAM once, no downgrade. Actual local-source TLS-only PG16.16 passed; new exact cold same-snapshot proof also passed. Root remains plaintext.
 - Use TimestampMicrosecondsParameter and TimestampWithTimeZoneMicrosecondsParameter for distinct finite naive/UTC signed int64 micros since PostgreSQL2000 epoch, range [-211813488000000000,9223371331200000000). UUID exact canonical text or raw16 snapshot, typed null separate. Inspect BinaryCell.TimestampMicrosecondsSince2000, Kind, UUID Text/Data. Actual isolated PG16.16 VM/native plus independent psql exact rows; RunTemporalSession.sh only own disposable Kiri. New types not rerun on optional TLS.
+- Optional pool child (pool/.agents/skills/wang-pg-pool/SKILL.md) single-owner bounded local SCRAM pool 1–64 with immutable private generation lease, caller unique32B identity/fresh nonce, no raw Session or wait/replay. Release only known idle after exact DISCARD ALL or hard-close; explicit Sweep/Close. Actual disposable PG16.16 Mac VM/native plus independent psql zero residual connections; exact public cold root+pool v3 lock and offline installed tests. No TLS pool/multi-thread/remote claim.
 
 ## Boundaries
 
