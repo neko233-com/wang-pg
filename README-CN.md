@@ -158,3 +158,8 @@ TimestampMicrosecondsSince2000 原值；不自动转换本地时区、不存偏�
 integration/RunTemporalSession.sh 仅清理自有容器和编译临时目录。
 新增2及相邻数值2、二进制查询3定向 VM/native，包和消费者 ownership。
 当前根包本机明文证据，新增类型尚未复验可选 TLS、无远程/生产全平台结论。
+
+可选同仓 [pool](pool/README-CN.md) 为本机 SCRAM 单所有者连接池
+（1–64槽，私有代际 token，精确 DISCARD ALL 或硬关闭）。根包运行时
+不变。实际 PG16.16 本机 VM/native 验证通过，无 TLS 池/多线程/远程
+生产结论。

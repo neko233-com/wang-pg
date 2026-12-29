@@ -1,0 +1,17 @@
+import "../src/Lib.wang" as pool;
+import pg;
+@Test
+fn PoolAdmissionNoNetworkAndOpaqueRefusals(){
+    const id="0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    for address in ["","localhost:5432","127.0.0.1:0","127.0.0.1:65536","127.0.0.1:1x","127.0.0.1:000001"]{
+        const p=pool.NewLocalScramPool(address,"user","db","secret",id,2,10,100);Assert(p.Stats().Closed);AssertEq(p.Stats().Error,"invalid_pool_options");Assert(!p.Acquire("012345678901234567890123").Ok);p.Close();
+    }
+    for bad in ["", "0000000000000000000000000000000000000000000000000000000000000000","0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"]{
+        const p=pool.NewLocalScramPool("127.0.0.1:1","user","db","secret",bad,2,10,100);Assert(p.Stats().Closed);
+    }
+    for count in [0,65]{Assert(pool.NewLocalScramPool("127.0.0.1:1","user","db","secret",id,count,10,100).Stats().Closed);}
+    const p=pool.NewLocalScramPool("127.0.0.1:1","user","db","secret",id,64,10,0);
+    const stats=p.Stats();Assert(!stats.Closed);AssertEq(stats.Capacity,64);AssertEq(stats.Empty,64);AssertEq(stats.Leased,0);AssertEq(p.Sweep(),0);
+    const invalid=p.Acquire("short");Assert(!invalid.Ok);AssertEq(invalid.Error,"invalid_nonce");Assert(!p.IsActive(invalid));Assert(!p.Release(invalid).Ok);Assert(!p.Begin(invalid).Ok);Assert(!p.Commit(invalid).Ok);Assert(!p.Rollback(invalid).Ok);Assert(!p.ExecuteBinary(invalid,"SELECT 1",List.New(),1,1,128).Ok);
+    AssertEq(p.Stats().Empty,64);p.Close();p.Close();Assert(p.Stats().Closed);AssertEq(p.Acquire("012345678901234567890123").Error,"pool_closed");
+}

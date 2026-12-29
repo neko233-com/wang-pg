@@ -315,3 +315,9 @@ Focused temporal2 and numeric2 tests VM/native, adjacent binary query3
 VM/native; strict package and actual consumer. This is root plaintext
 loopback scope; the earlier optional TLS gate has not been rerun for these
 new types. No external/production server or whole-platform claim.
+
+Optional same-repository [pool](pool/README.md) adds bounded single-owner
+local SCRAM pooling (1–64 slots, opaque private generation lease token,
+verified DISCARD ALL reset or hard-close). Current root stays unchanged.
+Actual PG16.16 local VM/native and private-field checks verified, no TLS
+pool/multi-thread/remote production guarantee.
