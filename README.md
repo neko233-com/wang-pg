@@ -70,3 +70,17 @@ Mac arm64, Wang 1.0.9:
 2026-12-29: canonical Wang `const` declaration migration. Current Mac arm64
 compiler passed strict VM/native targeted suites 11/11 each. Earlier live
 service receipts are unchanged; this is not a new live-service or TLS claim.
+
+## SCRAM codec hardening (2026-12-29)
+
+The SCRAM-SHA-256 codec now checks exactly ordered r/s/i attributes, rejects
+mandatory extensions and duplicates, requires the server nonce to extend the
+client nonce, and bounds nonce/salt lengths plus iteration count (4096–100000)
+before PBKDF2. Password profile is printable ASCII only; Unicode SASLprep is
+not implemented. Server signature comparison consumes the full fixed-size
+value, without a formal constant-time compiler guarantee. The caller of the
+codec must supply a cryptographically unpredictable non-reused nonce.
+
+Current Mac arm64 compiler: strict VM/native 12/12 each, including the
+RFC 7677 golden vector and malformed/duplicate/nonce/iteration rejection.
+This stage does not add a live SCRAM login or TLS.

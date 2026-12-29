@@ -68,3 +68,22 @@ fn reports_error_response_message() {
     AssertEq(t.Error, "boom");
     Assert(t.Ready);
 }
+
+@Test
+fn ScramRejectsUnsafeChallengeBeforeDerivation() {
+    var bare = pg.ScramClientFirstBare("user", "1234567890abcdefghijkl");
+    var salt = "W22ZaJ0SNY7soEsUEjb6gQ==";
+    var validNonce = "1234567890abcdefghijklSERVER";
+    var prefix = "r="+validNonce+",s="+salt+",i=";
+    for invalid in ["0","4095","100001","99999999999999999","nope","-1","04096","4096,extra=x"] {
+        var result = pg.ScramClientFinal(bare, prefix+invalid, "test-password");
+        Assert(!result.Ok); AssertEq(result.ClientProofB64, "");
+    }
+    AssertEq(pg.ScramClientFinal(bare, "r=other-nonce-abcdefghijklmnop,s="+salt+",i=4096", "test-password").Error, "invalid_server_nonce");
+    AssertEq(pg.ScramClientFinal(bare, "r=1234567890abcdefghijkl,s="+salt+",i=4096", "test-password").Error, "invalid_server_nonce");
+    Assert(!pg.ScramClientFinal(bare, "r="+validNonce+",s="+salt+",s="+salt+",i=4096", "test-password").Ok);
+    Assert(!pg.ScramClientFinal(bare, "m=req,r="+validNonce+",s="+salt+",i=4096", "test-password").Ok);
+    AssertEq(pg.ScramClientFinal(bare, "r="+validNonce+",s=bad!,i=4096", "test-password").Error, "invalid_salt");
+    AssertEq(pg.ScramClientFinal(bare, prefix+"4096", "茶").Error, "unsupported_password_profile");
+    Assert(!pg.ScramVerifyServerFinal("v=invalid", ""));
+}

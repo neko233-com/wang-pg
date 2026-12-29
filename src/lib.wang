@@ -115,30 +115,63 @@ pub class ScramFinal {
     Error: string;
 }
 
-fn FieldValue(text: string, key: string) -> string {
-    const parts = text.Split(",");
-    var i: int64 = 0;
-    while (i < parts.Len()) {
-        const p: string = parts.Get(i as int32);
-        if (p.StartsWith(key + "=")) { return p.Substr(key.Len() + 1, p.Len() - key.Len() - 1); }
-        i += 1;
-    }
-    return "";
+fn ScramFailure(code: string) -> ScramFinal {
+    return new ScramFinal { Ok: false, ClientFinal: "", ClientProofB64: "", ExpectedServerSignatureB64: "", ServerFirst: "", Error: code };
 }
-
+fn PrintableAscii(value: string, minimum: int32, maximum: int32) -> bool {
+    var data = value.AsBytes();
+    if (data.Len() < minimum || data.Len() > maximum) { return false; }
+    for i in 0..data.Len() {
+        if (data[i] < 32 || data[i] > 126) { return false; }
+    }
+    return true;
+}
+fn ValidNonce(value: string, minimum: int32, maximum: int32) -> bool {
+    if (!PrintableAscii(value, minimum, maximum)) { return false; }
+    var data = value.AsBytes();
+    for i in 0..data.Len() {
+        if (data[i] == 32 || data[i] == 44) { return false; }
+    }
+    return true;
+}
+fn CheckedIterations(text: string) -> int64 {
+    if (text.Len() < 1 || text.Len() > 6 || text.StartsWith("0")) { return -1; }
+    var value: int64 = 0;
+    for i in 0..text.Len() {
+        var digit = "0123456789".IndexOf(text.Substr(i,1));
+        if (digit < 0) { return -1; }
+        value = value*10+digit;
+        if (value > 100000) { return -1; }
+    }
+    if (value < 4096) { return -1; }
+    return value;
+}
 pub fn ScramClientFinal(client_first_bare: string, server_first: string, password: string) -> ScramFinal {
-    const server_nonce: string = FieldValue(server_first, "r");
-    const salt_b64: string = FieldValue(server_first, "s");
-    const iter_text: string = FieldValue(server_first, "i");
-    if (server_nonce == "" || salt_b64 == "" || iter_text == "") {
-        return new ScramFinal { Ok: false, ClientFinal: "", ClientProofB64: "", ExpectedServerSignatureB64: "", ServerFirst: server_first, Error: "malformed_server_first" };
+    if (!PrintableAscii(client_first_bare, 5, 2048) || !PrintableAscii(server_first, 5, 2048)) { return ScramFailure("malformed_server_first"); }
+    // Strict SCRAM-SHA-256 subset: exactly the required attributes, no
+    // reserved mandatory extension, duplicates or arbitrary extension fields.
+    var clientFields = client_first_bare.Split(",");
+    var fields = server_first.Split(",");
+    if (clientFields.Len() != 2 || !clientFields[0].StartsWith("n=") || !clientFields[1].StartsWith("r=") ||
+        fields.Len() != 3 || !fields[0].StartsWith("r=") || !fields[1].StartsWith("s=") || !fields[2].StartsWith("i=")) {
+        return ScramFailure("malformed_server_first");
     }
+    const clientNonce = clientFields[1].Substr(2, clientFields[1].Len()-2);
+    const server_nonce = fields[0].Substr(2, fields[0].Len()-2);
+    if (!ValidNonce(clientNonce, 16, 128) || !ValidNonce(server_nonce, 17, 512) ||
+        !server_nonce.StartsWith(clientNonce) || server_nonce.Len() <= clientNonce.Len()) {
+        return ScramFailure("invalid_server_nonce");
+    }
+    const salt_b64 = fields[1].Substr(2, fields[1].Len()-2);
+    if (salt_b64.Len() < 8 || salt_b64.Len() > 88) { return ScramFailure("invalid_salt"); }
+    const iterations = CheckedIterations(fields[2].Substr(2, fields[2].Len()-2));
+    if (iterations < 0) { return ScramFailure("invalid_iterations"); }
+    // Printable ASCII is the only supported password profile. No Unicode
+    // SASLprep claim, no silent password normalization.
+    if (!PrintableAscii(password, 1, 1024)) { return ScramFailure("unsupported_password_profile"); }
     const salt_decoded = baseenc.base64(true).decode(salt_b64);
-    if (!salt_decoded.ok) {
-        return new ScramFinal { Ok: false, ClientFinal: "", ClientProofB64: "", ExpectedServerSignatureB64: "", ServerFirst: server_first, Error: "invalid_salt" };
-    }
+    if (!salt_decoded.ok || salt_decoded.data.Len() < 8 || salt_decoded.data.Len() > 64) { return ScramFailure("invalid_salt"); }
     const salt_hex: string = Crypto.HexEncode(salt_decoded.data);
-    const iterations: int64 = ParseI64(iter_text);
     const salted_hex: string = Crypto.Pbkdf2Sha256Hex(Crypto.HexEncode(password), salt_hex, iterations);
     const client_key: string = Crypto.HmacSha256Hex(salted_hex, Crypto.HexEncode("Client Key"));
     const stored_key: string = Crypto.Sha256Hex(client_key);
@@ -161,8 +194,16 @@ pub fn ScramClientFinal(client_first_bare: string, server_first: string, passwor
 }
 
 pub fn ScramVerifyServerFinal(server_final: string, expected_b64: string) -> bool {
-    if (!server_final.StartsWith("v=")) { return false; }
-    return server_final.Substr(2, server_final.Len() - 2) == expected_b64;
+    if (!server_final.StartsWith("v=") || server_final.Len() != 46 || expected_b64.Len() != 44) { return false; }
+    var actual = server_final.AsBytes();
+    var expected = expected_b64.AsBytes();
+    var diff: int64 = 0;
+    for i in 0..44 {
+        var delta: int64 = actual[i+2]-expected[i];
+        diff += delta*delta;
+    }
+    // Fixed-length full comparison; no compiler-level constant-time proof.
+    return diff == 0;
 }
 
 pub class Table {

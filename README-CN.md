@@ -44,3 +44,6 @@ NULL、回滚、提交、事务失败后的恢复。仅使用会话临时表。
 
 
 2026-12-29：旧声明迁移到 `const`；当前 Mac arm64 编译器严格 VM/native 各 11/11。未重新验证真实服务。
+
+
+2026-12-29：SCRAM codec 校验 nonce 扩展、重复字段和限定 PBKDF2 迭代次数；仅可打印 ASCII 密码，不支持 SASLprep；当前 Mac arm64 严格 VM/native 各 12/12。尚未包含真实 SCRAM 登录。
