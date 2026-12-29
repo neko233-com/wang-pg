@@ -19,7 +19,7 @@ pub fn ConnectTlsScram(address:string,trustedName:string,caDer:bytes,user:string
     if (!pg.ValidScramOptions(user,database,password,nonce,timeoutMs)) { return pg.ClosedSession("invalid_scram_options",timeoutMs); }
     const deadline=Time.NowUs()+(timeoutMs as int64)*1000;
     const pipe=tlsraw.Open(address,trustedName,caDer,deadline);
-    if (!pipe.IsOpen()) { return pg.ClosedSession(pipe.Error,timeoutMs); }
+    if (!pipe.IsOpen()) { return pg.ClosedSession(pipe.LastError(),timeoutMs); }
     const request=pipe.WritePlainPrelude(Crypto.HexDecodeBytes("0000000804d2162f"),deadline);
     if (!request.Ok) { pipe.Close(); return pg.ClosedSession(request.Error,timeoutMs); }
     const response=pipe.ReadPlainPrelude(1,deadline);
