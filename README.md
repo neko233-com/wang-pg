@@ -169,8 +169,7 @@ attribute, width, name), `BinaryCell.Kind` and typed `Integer/Boolean/Text/Data`
 fields; null, empty text and empty bytea differ. Pure
 `DecodeBinaryDescription(bytes,maxColumns)` and
 `DecodeBinaryRow(bytes,columns)` reject malformed/unsupported metadata, row
-length or format. Decimal/float/date/time/UUID/arrays/unknown OIDs are not
-silently converted. No statement cache, cursor, COPY or multiple results.
+length or format. The original binary lane lacked decimal/float/date; the extension below adds these exact types. Timestamp/time/UUID/arrays/unknown OIDs are not silently converted. No statement cache, cursor, COPY or multiple results.
 
 Caller bounds 1–128 columns, 1–4096 rows and 128 B–2 MiB total reply bytes
 (including ignored notices and status messages) plus 4096 frame cap and one
@@ -206,3 +205,56 @@ SHA-256 `a07d69617215e8ba6902e0a78f96b1e49d2690b4ef3b164448dd558963137a06`.
 `integration/RunBinarySession.sh` removes only its disposable container and
 build scratch; no live user database touched. No TLS, remote, WBC, Linux
 native or production acceptance claim.
+
+### Exact finite IEEE float, DATE and NUMERIC
+
+`Float32Parameter(float32)` (OID 700) and `Float64Parameter(float64)`
+(OID 701) preserve finite IEEE binary bits; `BinaryCell.Kind` is
+`float32` or `float64` with typed `Float32Value`/`Float64Value`.
+Signed zero and subnormal values are retained, no float64 narrowing in the
+float32 constructor. NaN and ±Infinity are rejected in bind and result,
+not silently converted or normalized. Server SQL operations may have their
+own float semantics.
+
+`DateDaysParameter(daysSince2000)` (OID 1082) is signed days from
+2000-01-01, not Unix seconds or a timezone. `BinaryCell.Kind=date` and
+`DateDaysSince2000` retain that exact count; bounds -2,451,545 through
+2,145,031,948 inclusive match PostgreSQL 16 finite date range. Infinity and
+out-of-range dates reject. No timestamp/timezone/calendar-string parser claim.
+Reference: [PostgreSQL 16 date epoch and bounds](https://github.com/postgres/postgres/blob/REL_16_STABLE/src/include/datatype/timestamp.h).
+
+`NumericParameter(value)` (OID 1700) encodes exact canonical finite decimal
+ASCII into PostgreSQL base-10000 groups, preserving supplied scale; no
+exponent/plus, leading integer zeros, negative zero or nonfinite values.
+`DecodeBinaryNumeric(bytes)` checks exact header/weight/sign/digit count,
+group bounds, no hidden discarded fractional precision, and emits decimal
+text with the full display scale restored. Expanded integer digits plus
+scale ≤1000; zero integer part does not consume precision. Up to 251 groups,
+scale ≤1000. No implicit float conversion, rounding or unlimited expansion.
+`BinaryCell.Kind=decimal`, `Text` and `NumericScale` retain the exact
+value, including trailing fractional zeros; `BinaryColumn.TypeModifier`
+retains raw original signed type modifier for server schema context. The
+server target typmod/SQL operations may independently round. Reference:
+[PostgreSQL 16 NUMERIC binary implementation](https://github.com/postgres/postgres/blob/REL_16_STABLE/src/backend/utils/adt/numeric.c).
+
+These are additive to existing typed OID/NULL/bytea/int/bool/text APIs with
+the same caller row/column/total-byte/deadline bounds, exact query state
+sequence, known server SQLSTATE vs unknown post-dispatch close/no replay.
+Unsupported timestamp/time/UUID/other OIDs and nonfinite/oversized/malformed
+typed result fail explicitly with no partial values.
+
+Actual cached disposable PostgreSQL 16.16 ARM64 Kiri (one CPU/256 MiB,
+dynamic localhost, synthetic SCRAM credentials and independent fresh
+nonces) passed Mac VM/native AOT: float32/64 signed-zero and subnormal bits,
+max finite float64, exact DATE min/max/day -1/epoch 0, exact NUMERIC(65,38),
+scaled zero and sparse fraction, typed INSERT RETURNING, committed textual
+server read, local nonfinite rejection. Actual server NaN/Infinity and DATE
+infinity, 1001-digit NUMERIC expansion and scale >1000 explicitly fail closed.
+Adjacent previous binary OID/transaction fixture also passed VM/native with
+UUID as unsupported result type. Two new focused pure tests plus three
+adjacent binary wire tests strict VM/native pass; strict package and both
+integration consumers. Compiler SHA-256
+`ae49dbda4c1059c1a64f41abc2c43f89a841f27a5cda39fa698b3b376abad0a9`.
+`integration/RunNumericSession.sh` runs both fixtures in one exact disposable
+container and removes only its own container/build scratch. No existing
+database, TLS, remote, Linux/WBC or production platform acceptance claim.

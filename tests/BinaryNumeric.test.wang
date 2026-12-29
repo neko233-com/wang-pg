@@ -1,0 +1,43 @@
+import "../src/lib.wang" as pg;
+fn Hex(value:int64,width:int32) -> string {
+    const digits="0123456789abcdef"; var out=""; var n=value;
+    for i in 0..width { const b=n%256; out=digits.Substr((b/16) as int32,1)+digits.Substr((b%16) as int32,1)+out; n=n/256; }
+    return out;
+}
+fn Column(name:string,oid:int32,width:int32) -> string {
+    var w="ffff"; if (width>0) { w=Hex(width,2); }
+    return Crypto.HexEncode(name)+"00"+"000000000000"+Hex(oid,4)+w+"ffffffff0001";
+}
+@Test
+fn NumericExactBase10000AndScaleRoundtripWithoutFloat() {
+    const a=pg.NumericParameter("-12345.6700"); Assert(a.Valid); AssertEq(Crypto.HexEncode(a.Data),"0003000140000004000109291a2c");
+    const b=pg.NumericParameter("0.00001200"); Assert(b.Valid); AssertEq(Crypto.HexEncode(b.Data),"0001fffe0000000804b0");
+    for value in ["0","0.0000","1","-1","-12345.6700","0.00001200","10000.0000","-0.0000000000000000000000000001","99999999999999999999999999999.0000000000000000123456789000"] {
+        const parameter=pg.NumericParameter(value); Assert(parameter.Valid); const decoded=pg.DecodeBinaryNumeric(parameter.Data); Assert(decoded.Ok); AssertEq(decoded.Text,value);
+    }
+    var many=""; for i in 0..500 { many+="9"; } many+="."; for i in 0..500 { many+="1"; }
+    const big=pg.NumericParameter(many); Assert(big.Valid); AssertEq(pg.DecodeBinaryNumeric(big.Data).Text,many); Assert(!pg.NumericParameter(many+"1").Valid);
+    for value in ["","-0","-0.00","+1","01","1.","1e4",".1","1.1x","NaN","Infinity"] { Assert(!pg.NumericParameter(value).Valid); }
+    for wire in ["","0001","000100fa000000000001","00000000c0000000","00000000d0000000","0000000040000000","0001ffff0000000104d2","00010000000000002710","00010000000000000000","00020000000000000001","00000000000003e9"] {
+        const decoded=pg.DecodeBinaryNumeric(Crypto.HexDecodeBytes(wire)); Assert(!decoded.Ok && decoded.Text=="");
+    }
+}
+@Test
+fn ExactFiniteFloatDateAndNumericTypedRows() {
+    const f32=pg.Float32Parameter(Math.Float32FromBits(2147483648)); Assert(f32.Valid); AssertEq(Crypto.HexEncode(f32.Data),"80000000");
+    const f64=pg.Float64Parameter(Math.Float64FromBits(9223372036854775808)); Assert(f64.Valid); AssertEq(Crypto.HexEncode(f64.Data),"8000000000000000");
+    Assert(!pg.Float32Parameter(Math.Float32FromBits(2139095040)).Valid); Assert(!pg.Float32Parameter(Math.Float32FromBits(2143289344)).Valid);
+    Assert(!pg.Float64Parameter(Math.Float64FromBits(9218868437227405312)).Valid); Assert(!pg.Float64Parameter(Math.Float64FromBits(9221120237041090560)).Valid);
+    AssertEq(Crypto.HexEncode(pg.DateDaysParameter(-1).Data),"ffffffff"); Assert(pg.DateDaysParameter(-2451545).Valid); Assert(pg.DateDaysParameter(2145031948).Valid); Assert(!pg.DateDaysParameter(-2451546).Valid); Assert(!pg.DateDaysParameter(2145031949).Valid);
+    const metadata="0005"+Column("f",700,4)+Column("d",701,8)+Column("date",1082,4)+Column("numeric",1700,-1)+Column("null",1700,-1);
+    const description=pg.DecodeBinaryDescription(Crypto.HexDecodeBytes(metadata),8); Assert(description.Ok);
+    const number=pg.NumericParameter("-12345.6700");
+    const row=pg.DecodeBinaryRow(Crypto.HexDecodeBytes("0005000000048000000000000008000000000000000100000004ffffffff"+Hex(number.Data.Len(),4)+Crypto.HexEncode(number.Data)+"ffffffff"),description.Columns);
+    Assert(row.Ok); AssertEq(row.Values.Get(0).Kind,"float32"); AssertEq(Math.Float32ToBits(row.Values.Get(0).Float32Value),2147483648); AssertEq(Math.Float64ToBits(row.Values.Get(1).Float64Value),1);
+    AssertEq(row.Values.Get(2).Kind,"date"); AssertEq(row.Values.Get(2).DateDaysSince2000,-1); AssertEq(row.Values.Get(3).Kind,"decimal"); AssertEq(row.Values.Get(3).Text,"-12345.6700"); AssertEq(row.Values.Get(3).NumericScale,4); AssertEq(row.Values.Get(4).Kind,"null");
+    const f=pg.DecodeBinaryDescription(Crypto.HexDecodeBytes("0001"+Column("f",700,4)),4);
+    for wire in ["0001000000047f800000","000100000004ff800000","0001000000047fc00000"] { Assert(!pg.DecodeBinaryRow(Crypto.HexDecodeBytes(wire),f.Columns).Ok); }
+    const date=pg.DecodeBinaryDescription(Crypto.HexDecodeBytes("0001"+Column("d",1082,4)),4);
+    for wire in ["00010000000480000000","0001000000047fffffff"] { Assert(!pg.DecodeBinaryRow(Crypto.HexDecodeBytes(wire),date.Columns).Ok); }
+    const frames=pg.ExtendedBinaryQuery("SELECT $1,$2,$3,$4",[f32,f64,pg.DateDaysParameter(-1),number]); Assert(frames.Ok); Assert(frames.Parse.EndsWith("0004000002bc000002bd0000043a000006a4"));
+}

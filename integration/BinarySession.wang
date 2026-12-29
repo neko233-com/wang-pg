@@ -26,7 +26,7 @@ fn main() {
     pg.CloseSession(session);
 
     const unsupported=pg.ConnectLocalScram(address,"postgres","wang",password,args[3],2000); Assert(unsupported.Connected);
-    const decimal=pg.ExecuteBinary(unsupported,"SELECT 1.23::numeric",List.New(),4,2,65536);
+    const decimal=pg.ExecuteBinary(unsupported,"SELECT '00000000-0000-0000-0000-000000000000'::uuid",List.New(),4,2,65536);
     Assert(!decimal.Ok && decimal.UnknownOutcome && !unsupported.Connected && decimal.Rows.Len()==0); AssertEq(decimal.Error,"column_oid_unsupported");
     const rowcap=pg.ConnectLocalScram(address,"postgres","wang",password,args[4],2000); Assert(rowcap.Connected);
     const tooMany=pg.ExecuteBinary(rowcap,"SELECT generate_series(1,3)",List.New(),4,2,65536);

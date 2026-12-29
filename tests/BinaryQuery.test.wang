@@ -19,7 +19,7 @@ fn ExplicitBinaryOidBindAndExactTypedRows() {
     Assert(query.Bind.EndsWith("00000001000100070000000280000000000480000000000000088000000000000000000000010100000003e88cb60000000200ffffffffff00010001"));
     Assert(!pg.ExtendedBinaryQuery("SELECT $1",[pg.Int16Parameter(32768)]).Ok);
     Assert(!pg.ExtendedBinaryQuery("SELECT $1",[pg.Int32Parameter(2147483648)]).Ok);
-    Assert(!pg.ExtendedBinaryQuery("SELECT $1",[pg.BinaryNullParameter(1700)]).Ok);
+    Assert(!pg.ExtendedBinaryQuery("SELECT $1",[pg.BinaryNullParameter(2950)]).Ok);
     const metadata="0008"+Column("a",21,2,1)+Column("b",23,4,1)+Column("c",20,8,1)+Column("flag",16,1,1)+Column("s",25,-1,1)+Column("raw",17,-1,1)+Column("empty",1043,-1,1)+Column("null",25,-1,1);
     const description=pg.DecodeBinaryDescription(Crypto.HexDecodeBytes(metadata),8);
     Assert(description.Ok); AssertEq(description.Columns.Len(),8);
@@ -29,7 +29,7 @@ fn ExplicitBinaryOidBindAndExactTypedRows() {
 }
 @Test
 fn BinaryDecodeRejectsUnknownOidWrongFormatAndMalformedRows() {
-    for oid in [1700,700,701,1082,1114,2950] { Assert(!pg.DecodeBinaryDescription(Crypto.HexDecodeBytes("0001"+Column("x",oid,-1,1)),4).Ok); }
+    for oid in [1114,1184,2950,1007] { Assert(!pg.DecodeBinaryDescription(Crypto.HexDecodeBytes("0001"+Column("x",oid,-1,1)),4).Ok); }
     Assert(!pg.DecodeBinaryDescription(Crypto.HexDecodeBytes("0001"+Column("x",16,1,0)),4).Ok);
     Assert(!pg.DecodeBinaryDescription(Crypto.HexDecodeBytes("0001"+Column("x",16,2,1)),4).Ok);
     const description=pg.DecodeBinaryDescription(Crypto.HexDecodeBytes("0001"+Column("x",16,1,1)),4);
@@ -66,7 +66,7 @@ fn Peer(address:Channel<string>,done:Channel<int>,mode:int32) {
     else if (mode==7) { Net.TcpSendHex(socket,"4e00000100"); }
     else if (mode==8) { Net.TcpSendHex(socket,Frame("53",Crypto.HexEncode("client_encoding")+"00"+Crypto.HexEncode("LATIN1")+"00")); }
     else {
-        var oid:int32=23; var format:int32=1; if (mode==1) { oid=1700; } if (mode==6) { format=0; }
+        var oid:int32=23; var format:int32=1; if (mode==1) { oid=2950; } if (mode==6) { format=0; }
         const metadata="0001"+Column("x",oid,4,format);
         Net.TcpSendHex(socket,"3100000004"+"3200000004"+Frame("54",metadata));
         if (mode==2) { Net.TcpSendHex(socket,Frame("44","0001000000040000")); }

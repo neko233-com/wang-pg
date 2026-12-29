@@ -70,7 +70,7 @@ SQL/单值 64 KiB、128 参数、Bind 1 MiB，执行前范围/UTF-8/NUL 校验�
 `BinaryCell.Kind` 区分 signed int64、bool、UTF-8 text/varchar/char、
 任意 bytea（含 NUL）、NULL、空文本/空 bytes。纯解码器
 `DecodeBinaryDescription`、`DecodeBinaryRow` 拒绝畸形及不支持类型。
-decimal/float/date/time/UUID/arrays/未知 OID 不静默转换。
+原始阶段未支持 decimal/float/date；下方为新增精确类型。timestamp/time/UUID/arrays/未知 OID 不静默转换。
 
 调用者上限 1–128 列、1–4096 行、128 B–2 MiB 回复总量（含 notice/status）、
 4096 帧和每次操作截止时间；精确校验 Parse/Bind/Describe/Command/Ready
@@ -89,3 +89,33 @@ OID 元数据、INSERT RETURNING、SQLSTATE 23505 已知失败事务与回滚、
 场景）及相邻 5 会话测试 VM/native 通过；严格 ownership。仅清理
 自己的临时容器与构建，未接触用户数据库。无 TLS/远程/WBC/Linux
 原生生产结论。
+
+### 精确有限 IEEE 浮点、DATE、NUMERIC
+
+`Float32Parameter` (700)、`Float64Parameter` (701) 保留有限 IEEE
+bits，结果 Kind 为 float32/float64 及 Float32Value/Float64Value；
+负零/次正规值保留，NaN/±Infinity 执行前或返回时明确拒绝。
+`DateDaysParameter(daysSince2000)` (1082) 为 2000-01-01 起有符号日数，
+非 Unix 秒/时区；DateDaysSince2000 精确保留 -2451545 到 2145031948
+有限 PostgreSQL16 date 范围，拒绝无穷及越界。参考
+[PostgreSQL 16 date 定义](https://github.com/postgres/postgres/blob/REL_16_STABLE/src/include/datatype/timestamp.h)。
+
+`NumericParameter(value)` (1700) 精确有限十进制文本编码 base-10000，
+不经过浮点或舍入；拒绝指数、+、前导整数零、负零、特殊值。
+`DecodeBinaryNumeric` 严格检查 header/weight/sign/digits/scale，
+不截掉小数精度；整数位加 scale ≤1000，整数零不计，≤251 groups。
+结果 Kind=decimal，Text/NumericScale 保留精确值和末尾小数零。
+TypeModifier 保留服务端原始列 typmod；目标 schema 和服务端运算可能
+自行舍入。参考 [PostgreSQL 16 NUMERIC](https://github.com/postgres/postgres/blob/REL_16_STABLE/src/backend/utils/adt/numeric.c)。
+保持已有有界列/行/字节/截止时间、SQLSTATE/未知结果关闭、不自动重放；
+timestamp/time/UUID 等其他 OID 仍明确不支持。
+
+真实独立 PostgreSQL16.16 ARM64 Kiri（1 CPU/256 MiB 动态本地端口）
+Mac VM/native AOT 均通过：float32/64 负零/次正规 bits、最大有限
+float64、DATE 最小/最大/-1/epoch、NUMERIC(65,38) 原文、小数末尾零、
+稀疏小数、类型化 INSERT RETURNING、提交后文本读取、本地 nonfinite
+拒绝。实际服务端 NaN/Infinity、DATE infinity、1001 位及 scale>1000
+明确关闭。相邻既有二进制 OID/事务 fixture 同样 VM/native 通过，
+新 2 及相邻 3 定向测试严格 VM/native，包和两个消费者 ownership。
+`integration/RunNumericSession.sh` 一次性独立容器运行两个 fixture，
+仅清理自己的容器及构建；无现有数据库、TLS、远程或生产跨平台结论。

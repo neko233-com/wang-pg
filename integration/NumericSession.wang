@@ -1,0 +1,41 @@
+// Disposable localhost PostgreSQL with synthetic SCRAM credentials only.
+import "../src/lib.wang" as pg;
+fn main() {
+    const args=Os.Args(); AssertEq(args.Len(),8);
+    const address="127.0.0.1:"+args[0]; const password=args[1];
+    const session=pg.ConnectLocalScram(address,"postgres","wang",password,args[2],2000); Assert(session.Connected);
+    const decimal="-123456789012345678901234567.12345678901234567890123456789012345678";
+    var params:List<pg.BinaryParameter> = List.New();
+    params.Push(pg.Float32Parameter(Math.Float32FromBits(2147483648))); params.Push(pg.Float32Parameter(Math.Float32FromBits(1)));
+    params.Push(pg.Float64Parameter(Math.Float64FromBits(9223372036854775808))); params.Push(pg.Float64Parameter(Math.Float64FromBits(1)));
+    params.Push(pg.Float64Parameter(Math.Float64FromBits(9218868437227405311)));
+    params.Push(pg.DateDaysParameter(-2451545)); params.Push(pg.DateDaysParameter(2145031948)); params.Push(pg.DateDaysParameter(-1));
+    params.Push(pg.NumericParameter(decimal)); params.Push(pg.NumericParameter("0.00000000")); params.Push(pg.NumericParameter("0.00001200")); params.Push(pg.BinaryNullParameter(1700));
+    const result=pg.ExecuteBinary(session,"SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12",params,16,2,65536);
+    if (!result.Ok) { Io.Println(result.Error); }
+    Assert(result.Ok && result.Rows.Len()==1 && result.Columns.Len()==12);
+    const row=result.Rows.Get(0);
+    AssertEq(row.Get(0).Kind,"float32"); AssertEq(Math.Float32ToBits(row.Get(0).Float32Value),2147483648); AssertEq(Math.Float32ToBits(row.Get(1).Float32Value),1);
+    AssertEq(row.Get(2).Kind,"float64"); AssertEq(Math.Float64ToBits(row.Get(2).Float64Value),9223372036854775808); AssertEq(Math.Float64ToBits(row.Get(3).Float64Value),1); AssertEq(Math.Float64ToBits(row.Get(4).Float64Value),9218868437227405311);
+    AssertEq(row.Get(5).Kind,"date"); AssertEq(row.Get(5).DateDaysSince2000,-2451545); AssertEq(row.Get(6).DateDaysSince2000,2145031948); AssertEq(row.Get(7).DateDaysSince2000,-1);
+    AssertEq(row.Get(8).Kind,"decimal"); AssertEq(row.Get(8).Text,decimal); AssertEq(row.Get(8).NumericScale,38); AssertEq(row.Get(9).Text,"0.00000000"); AssertEq(row.Get(10).Text,"0.00001200"); AssertEq(row.Get(11).Kind,"null");
+
+    Assert(pg.ExecuteBinary(session,"CREATE TEMP TABLE scalar_fixture (price NUMERIC(65,38), day DATE, rate FLOAT8)",List.New(),4,4,65536).Ok);
+    Assert(pg.BeginTransaction(session).Ok);
+    const insertion=pg.ExecuteBinary(session,"INSERT INTO scalar_fixture VALUES($1,$2,$3) RETURNING price,day,rate",[pg.NumericParameter(decimal),pg.DateDaysParameter(0),pg.Float64Parameter(1.25)],4,2,65536);
+    Assert(insertion.Ok); AssertEq(insertion.Rows.Get(0).Get(0).Text,decimal); AssertEq(insertion.Columns.Get(0).TypeModifier,65*65536+38+4);
+    AssertEq(insertion.Rows.Get(0).Get(1).DateDaysSince2000,0); AssertEq(insertion.Rows.Get(0).Get(2).Float64Value,1.25);
+    Assert(pg.CommitTransaction(session).Ok);
+    const confirmed=pg.ExecuteParameterized(session,"SELECT price::text,day::text FROM scalar_fixture",List.New()); Assert(confirmed.Ok); AssertEq(confirmed.Rows.Get(0).Get(0),decimal); AssertEq(confirmed.Rows.Get(0).Get(1),"2000-01-01");
+    const invalid=pg.ExecuteBinary(session,"SELECT $1",[pg.Float64Parameter(Math.Float64FromBits(9218868437227405312))],4,2,65536); Assert(!invalid.Ok && !invalid.UnknownOutcome && session.Connected); pg.CloseSession(session);
+    const queries=["SELECT 'NaN'::float4","SELECT 'Infinity'::numeric","SELECT 'infinity'::date","SELECT repeat('9',1001)::numeric","SELECT ('0.'||repeat('0',1000)||'1')::numeric"];
+    for i in 0..queries.Len() {
+        const isolated=pg.ConnectLocalScram(address,"postgres","wang",password,args[i+3],2000); Assert(isolated.Connected);
+        const rejected=pg.ExecuteBinary(isolated,queries[i],List.New(),4,2,65536);
+        Assert(!rejected.Ok && rejected.UnknownOutcome && !isolated.Connected && rejected.Rows.Len()==0);
+        if (i==0) { AssertEq(rejected.Error,"nonfinite_binary_float"); }
+        if (i==1) { AssertEq(rejected.Error,"numeric_nonfinite_or_invalid_sign"); }
+        if (i==2) { AssertEq(rejected.Error,"invalid_or_infinite_date"); }
+    }
+    Io.Println("PostgreSQL exact finite IEEE bits, DATE epoch and bounded NUMERIC binary scalar passed");
+}

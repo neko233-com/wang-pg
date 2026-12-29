@@ -775,9 +775,9 @@ fn BinaryParameterFailure() -> BinaryParameter {
 fn BinaryOidWidth(oid:int32) -> int32 {
     if (oid==16) { return 1; }
     if (oid==21) { return 2; }
-    if (oid==23) { return 4; }
-    if (oid==20) { return 8; }
-    if (oid==17 || oid==25 || oid==1043 || oid==1042) { return -1; }
+    if (oid==23 || oid==700 || oid==1082) { return 4; }
+    if (oid==20 || oid==701) { return 8; }
+    if (oid==17 || oid==25 || oid==1043 || oid==1042 || oid==1700) { return -1; }
     return 0;
 }
 fn SignedHexBE(value:int64,width:int32) -> string {
@@ -815,12 +815,131 @@ pub fn BinaryNullParameter(oid:int32) -> BinaryParameter {
     if (BinaryOidWidth(oid)==0) { return BinaryParameterFailure(); }
     return new BinaryParameter { Oid:oid, Data:Bytes.New(0), IsNull:true, Valid:true };
 }
+// Finite IEEE values preserve their binary representation, including signed
+// zero and subnormals. Nonfinite NaN/infinities are deliberately rejected.
+fn UnsignedHexBE(value:uint64,width:int32) -> string {
+    var result=""; var current=value;
+    for i in 0..width { result=HexByte((current%(256 as uint64)) as int64)+result; current=current/(256 as uint64); }
+    return result;
+}
+fn RawBitsBE(data:bytes,offset:int32,width:int32) -> uint64 {
+    var value:uint64=0;
+    for i in 0..width { value=value*(256 as uint64)+(data[offset+i] as uint64); }
+    return value;
+}
+fn FiniteFloatBits(oid:int32,bits:uint64) -> bool {
+    if (oid==700) { return bits/(8388608 as uint64)%(256 as uint64)!=(255 as uint64); }
+    return bits/(4503599627370496 as uint64)%(2048 as uint64)!=(2047 as uint64);
+}
+pub fn Float32Parameter(value:float32) -> BinaryParameter {
+    const bits=Math.Float32ToBits(value) as uint64;
+    if (!FiniteFloatBits(700,bits)) { return BinaryParameterFailure(); }
+    return new BinaryParameter { Oid:700, Data:Crypto.HexDecodeBytes(UnsignedHexBE(bits,4)), IsNull:false, Valid:true };
+}
+pub fn Float64Parameter(value:float64) -> BinaryParameter {
+    const bits=Math.Float64ToBits(value);
+    if (!FiniteFloatBits(701,bits)) { return BinaryParameterFailure(); }
+    return new BinaryParameter { Oid:701, Data:Crypto.HexDecodeBytes(UnsignedHexBE(bits,8)), IsNull:false, Valid:true };
+}
+// PostgreSQL 16 finite DATE range in signed days from 2000-01-01:
+// Julian day 0 through (exclusive) 2147483494, epoch Julian 2451545.
+fn ValidDateDays(days:int64) -> bool { return days>= -2451545 && days<2145031949; }
+pub fn DateDaysParameter(daysSince2000:int64) -> BinaryParameter {
+    if (!ValidDateDays(daysSince2000)) { return BinaryParameterFailure(); }
+    return new BinaryParameter { Oid:1082, Data:Crypto.HexDecodeBytes(SignedHexBE(daysSince2000,4)), IsNull:false, Valid:true };
+}
+pub class NumericText { Ok:bool; Error:string; Text:string; Scale:int32; }
+fn InvalidNumeric(reason:string) -> NumericText { return new NumericText { Ok:false, Error:reason, Text:"", Scale:0 }; }
+fn PadNumericGroup(value:int64) -> string {
+    var text=ToString(value); while (text.Len()<4) { text="0"+text; } return text;
+}
+fn NumericGroup(data:bytes,count:int32,weight:int32,position:int32) -> int64 {
+    const index=weight-position;
+    if (index<0 || index>=count) { return 0; }
+    return ByteUnsignedBE(data,8+index*2,2);
+}
+// PostgreSQL wire NUMERIC: base-10000 groups, signed weight, sign and
+// display scale. Cap expanded text to 1,000 decimal digits, including scale;
+// never round or apply a float conversion, reject special/nonnumeric shapes.
+pub fn DecodeBinaryNumeric(data:bytes) -> NumericText {
+    if (data.Len()<8 || data.Len()>510) { return InvalidNumeric("invalid_numeric_size"); }
+    const count=ByteSignedBE(data,0,2) as int32; const weight=ByteSignedBE(data,2,2) as int32;
+    const sign=ByteUnsignedBE(data,4,2); const scale=ByteUnsignedBE(data,6,2) as int32;
+    if (count<0 || count>251 || data.Len()!=8+count*2 || weight< -250 || weight>249 || scale>1000) { return InvalidNumeric("numeric_limits"); }
+    if (sign!=0 && sign!=16384) { return InvalidNumeric("numeric_nonfinite_or_invalid_sign"); }
+    if (count==0 && (sign!=0 || weight!=0)) { return InvalidNumeric("noncanonical_numeric_zero"); }
+    const fracGroups=(scale+3)/4;
+    for i in 0..count {
+        const digit=ByteUnsignedBE(data,8+i*2,2);
+        if (digit>9999 || ((i==0 || i==count-1) && digit==0)) { return InvalidNumeric("invalid_numeric_digit"); }
+        const pos=weight-i;
+        if (pos< -fracGroups) { return InvalidNumeric("numeric_scale_truncation"); }
+        if (pos<0 && pos== -fracGroups && scale%4!=0) {
+            var divisor:int64=1; for j in 0..(4-scale%4) { divisor*=10; }
+            if (digit%divisor!=0) { return InvalidNumeric("numeric_scale_truncation"); }
+        }
+    }
+    var integer="0";
+    if (count>0 && weight>=0) {
+        integer=ToString(NumericGroup(data,count,weight,weight));
+        for index in 1..(weight+1) { integer+=PadNumericGroup(NumericGroup(data,count,weight,weight-index)); }
+    }
+    var integerDigits=integer.Len(); if (integer=="0") { integerDigits=0; }
+    if (integerDigits+scale>1000) { return InvalidNumeric("numeric_precision_limit"); }
+    var text=integer;
+    if (scale>0) {
+        var fraction="";
+        for i in 0..fracGroups { fraction+=PadNumericGroup(NumericGroup(data,count,weight,-i-1)); }
+        text+="."+fraction.Substr(0,scale);
+    }
+    if (sign==16384) { text="-"+text; }
+    return new NumericText { Ok:true, Error:"", Text:text, Scale:scale };
+}
+pub fn NumericParameter(value:string) -> BinaryParameter {
+    const raw=value.AsBytes();
+    if (raw.Len()<1 || raw.Len()>1002) { return BinaryParameterFailure(); }
+    var start:int32=0; if (raw[0]==45) { start=1; }
+    var p=start; while (p<raw.Len() && raw[p]>=48 && raw[p]<=57) { p+=1; }
+    const integerDigits=p-start;
+    if (integerDigits<1 || (integerDigits>1 && raw[start]==48)) { return BinaryParameterFailure(); }
+    var scale:int32=0; var fraction="";
+    if (p<raw.Len()) {
+        if (raw[p]!=46 || p+1==raw.Len()) { return BinaryParameterFailure(); }
+        scale=raw.Len()-p-1;
+        for i in (p+1)..raw.Len() { if (raw[i]<48 || raw[i]>57) { return BinaryParameterFailure(); } }
+        fraction=value.Substr(p+1,scale);
+    }
+    var digits=integerDigits; if (integerDigits==1 && raw[start]==48) { digits=0; }
+    if (digits+scale>1000) { return BinaryParameterFailure(); }
+    var integer=value.Substr(start,integerDigits);
+    while (integer.Len()%4!=0) { integer="0"+integer; }
+    var weight=integer.Len()/4-1;
+    while (fraction.Len()%4!=0) { fraction+="0"; }
+    const padded=integer+fraction; var groups:List<int32> = List.New();
+    for i in 0..(padded.Len()/4) { groups.Push(padded.Substr(i*4,4).ToI64() as int32); }
+    var first:int32=0; var last=groups.Len();
+    while (first<last && groups.Get(first)==0) { first+=1; weight-=1; }
+    while (last>first && groups.Get(last-1)==0) { last-=1; }
+    var sign:int64=0;
+    if (last==first) { weight=0; if (start==1) { return BinaryParameterFailure(); } }
+    else if (start==1) { sign=16384; }
+    var hex=IntHexBE(last-first,2)+SignedHexBE(weight,2)+IntHexBE(sign,2)+IntHexBE(scale,2);
+    for i in first..last { hex+=IntHexBE(groups.Get(i),2); }
+    return new BinaryParameter { Oid:1700, Data:Crypto.HexDecodeBytes(hex), IsNull:false, Valid:true };
+}
 fn BinaryParameterValid(parameter:BinaryParameter) -> bool {
     const width=BinaryOidWidth(parameter.Oid);
     if (!parameter.Valid || width==0 || parameter.Data.Len()>65536) { return false; }
     if (parameter.IsNull) { return parameter.Data.Len()==0; }
-    if (width>0) { return parameter.Data.Len()==width && (parameter.Oid!=16 || parameter.Data[0]<=1); }
+    if (width>0) {
+        if (parameter.Data.Len()!=width) { return false; }
+        if (parameter.Oid==16) { return parameter.Data[0]<=1; }
+        if (parameter.Oid==700 || parameter.Oid==701) { return FiniteFloatBits(parameter.Oid,RawBitsBE(parameter.Data,0,width)); }
+        if (parameter.Oid==1082) { return ValidDateDays(ByteSignedBE(parameter.Data,0,4)); }
+        return true;
+    }
     if (parameter.Oid==17) { return true; }
+    if (parameter.Oid==1700) { return DecodeBinaryNumeric(parameter.Data).Ok; }
     if (!utf8.valid(parameter.Data)) { return false; }
     for b in 0..parameter.Data.Len() { if (parameter.Data[b]==0) { return false; } }
     return true;
@@ -843,10 +962,10 @@ pub fn ExtendedBinaryQuery(sql:string,parameters:List<BinaryParameter>) -> Exten
     return new ExtendedFrames { Ok:true, Error:"", Parse:Message("50","00"+CString(sql)+types), Bind:Message("42",bind), Describe:Message("44","5000"), Execute:Message("45","0000000000"), Sync:Message("53","") };
 }
 pub class BinaryColumn {
-    Name:string; Oid:int32; Width:int32; TableOid:int64; Attribute:int32;
+    Name:string; Oid:int32; Width:int32; TableOid:int64; Attribute:int32; TypeModifier:int64;
 }
 pub class BinaryCell {
-    Kind:string; Integer:int64; Boolean:bool; Text:string; Data:bytes;
+    Kind:string; Integer:int64; Boolean:bool; Text:string; Data:bytes; Float32Value:float32; Float64Value:float64; DateDaysSince2000:int32; NumericScale:int32;
 }
 pub class BinaryDescription { Ok:bool; Error:string; Columns:List<BinaryColumn>; }
 pub class BinaryRow { Ok:bool; Error:string; Values:List<BinaryCell>; }
@@ -887,7 +1006,7 @@ pub fn DecodeBinaryDescription(body:bytes,maxColumns:int32) -> BinaryDescription
         const width=BinaryOidWidth(oid as int32); const declared=ByteSignedBE(body,nameEnd+11,2);
         if (width==0) { return InvalidBinaryDescription("column_oid_unsupported"); }
         if (declared!=width || ByteUnsignedBE(body,nameEnd+17,2)!=1) { return InvalidBinaryDescription("invalid_column_format"); }
-        columns.Push(new BinaryColumn { Name:raw.AsString(), Oid:oid as int32, Width:width, TableOid:table, Attribute:attribute });
+        columns.Push(new BinaryColumn { Name:raw.AsString(), Oid:oid as int32, Width:width, TableOid:table, Attribute:attribute, TypeModifier:ByteSignedBE(body,nameEnd+13,4) });
         offset=nameEnd+19;
     }
     if (offset!=body.Len()) { return InvalidBinaryDescription("trailing_column_metadata"); }
@@ -901,18 +1020,30 @@ pub fn DecodeBinaryRow(body:bytes,columns:List<BinaryColumn>) -> BinaryRow {
         if (width==0 || width!=column.Width || offset>body.Len()-4) { return InvalidBinaryRow("invalid_binary_column"); }
         const size=ByteSignedBE(body,offset,4); offset+=4;
         if (size==-1) {
-            values.Push(new BinaryCell { Kind:"null", Integer:0, Boolean:false, Text:"", Data:Bytes.New(0) }); continue;
+            values.Push(new BinaryCell { Kind:"null", Integer:0, Boolean:false, Text:"", Data:Bytes.New(0), Float32Value:0.0 as float32, Float64Value:0.0, DateDaysSince2000:0, NumericScale:0 }); continue;
         }
         if (size<0 || size>body.Len()-offset || (width>0 && width!=size)) { return InvalidBinaryRow("invalid_binary_field_length"); }
-        var cell=new BinaryCell { Kind:"", Integer:0, Boolean:false, Text:"", Data:Bytes.New(0) };
+        var cell=new BinaryCell { Kind:"", Integer:0, Boolean:false, Text:"", Data:Bytes.New(0), Float32Value:0.0 as float32, Float64Value:0.0, DateDaysSince2000:0, NumericScale:0 };
         if (column.Oid==16) {
             if (body[offset]>1) { return InvalidBinaryRow("invalid_binary_boolean"); }
             cell.Kind="bool"; cell.Boolean=body[offset]==1;
+        } else if (column.Oid==700 || column.Oid==701) {
+            const bits=RawBitsBE(body,offset,width);
+            if (!FiniteFloatBits(column.Oid,bits)) { return InvalidBinaryRow("nonfinite_binary_float"); }
+            if (column.Oid==700) { cell.Kind="float32"; cell.Float32Value=Math.Float32FromBits(bits as uint32); }
+            else { cell.Kind="float64"; cell.Float64Value=Math.Float64FromBits(bits); }
+        } else if (column.Oid==1082) {
+            const days=ByteSignedBE(body,offset,4);
+            if (!ValidDateDays(days)) { return InvalidBinaryRow("invalid_or_infinite_date"); }
+            cell.Kind="date"; cell.DateDaysSince2000=days as int32;
         } else if (width>0) { cell.Kind="int64"; cell.Integer=ByteSignedBE(body,offset,width); }
         else {
             const raw=body.Slice(offset,offset+(size as int32));
             if (column.Oid==17) { cell.Kind="bytes"; cell.Data=raw; }
-            else {
+            else if (column.Oid==1700) {
+                const numeric=DecodeBinaryNumeric(raw); if (!numeric.Ok) { return InvalidBinaryRow(numeric.Error); }
+                cell.Kind="decimal"; cell.Text=numeric.Text; cell.NumericScale=numeric.Scale;
+            } else {
                 if (!utf8.valid(raw)) { return InvalidBinaryRow("invalid_binary_text_utf8"); }
                 for j in 0..raw.Len() { if (raw[j]==0) { return InvalidBinaryRow("invalid_binary_text_nul"); } }
                 cell.Kind="string"; cell.Text=raw.AsString();
