@@ -50,3 +50,6 @@ NULL、回滚、提交、事务失败后的恢复。仅使用会话临时表。
 
 
 2026-12-29：ConnectLocalScram 仅支持 127.0.0.1 TCP 和 SCRAM-SHA-256，调用方提供每次独立且不可预测的 nonce；必须校验服务端签名，拒绝降级和错误密码。Mac arm64 严格 VM/native 各 14/14；隔离 PostgreSQL 16.16 Alpine 真实 VM/AOT 登录、错误密码、绑定参数、事务回滚和提交均通过。不代表远程生产认证、TLS、SASLprep 或其他平台验证。
+
+
+2026-12-29：新增连接/握手和单次查询绝对传输截止时间，发送后故障 UnknownOutcome=true 并关闭连接，不重试、不声称服务端回滚；有效 ErrorResponse+ReadyForQuery 是已知失败。Mac arm64 严格 VM/native 各 16/16，独立 PostgreSQL16.16 真实 VM/AOT 验证事务、重复键错误及客户端超时。

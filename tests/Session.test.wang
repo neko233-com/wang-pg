@@ -146,3 +146,61 @@ fn LocalScramValidatesOptionsBeforeConnecting() {
     AssertEq(pg.ConnectLocalScram("example.com:5432","test","game","pw","1234567890abcdefghijklmn",100).Error,"invalid_local_connection_options");
     AssertEq(pg.ConnectLocalScram("127.0.0.1:1","test","game","茶","1234567890abcdefghijklmn",100).Error,"invalid_scram_options");
 }
+
+fn DeadlineFixture(address: Channel<string>, observed: Channel<int>, mode: int32) {
+    var listener = Net.TcpListen("127.0.0.1:0");
+    address.Send(Net.LocalAddr(listener));
+    var peer = Net.TcpAccept(listener);
+    Net.SetTimeout(peer,2000);
+    ReadExact(peer,pg.StartupMessage("test","game").Len()/2);
+    if (mode == 0) {
+        Net.TcpSendHex(peer,"52000000"); // stalled partial startup header
+        AssertEq(ReadClientFrame(peer).Len(),0);
+        observed.Send(0);
+    } else {
+        Net.TcpSendHex(peer,"520000000800000000"+pg.ReadyForQuery());
+        var count: int32 = 0;
+        for i in 0..5 {
+            if (ReadClientFrame(peer) != "") { count += 1; }
+        }
+        if (mode == 1) {
+            Net.TcpSendHex(peer,"3100000004"+"320000"); // partial BindComplete
+        } else {
+            Net.TcpSendHex(peer,pg.ReadyForQuery()); // no CommandComplete
+        }
+        AssertEq(ReadClientFrame(peer).Len(),0); // no retransmit or Terminate on uncertain outcome
+        observed.Send(count);
+    }
+    Net.Close(peer); Net.Close(listener);
+}
+
+@Test
+fn StartupAndQueryShareAbsoluteDeadlines() {
+    for mode in 0..3 {
+        var address: Channel<string> = Channel.Create(1);
+        var observed: Channel<int> = Channel.Create(1);
+        wang func DeadlineFixture(address,observed,mode);
+        var location = address.Receive();
+        var started = Time.NowUs();
+        var session = pg.ConnectLocalTrust(location,"test","game",100);
+        if (mode == 0) {
+            Assert(!session.Connected); AssertEq(session.Error,"timeout");
+            Assert(Time.NowUs()-started >= 80000 && Time.NowUs()-started < 2000000);
+            AssertEq(observed.Receive(),0);
+        } else {
+            Assert(session.Connected);
+            var rejected = pg.ExecuteParameterized(session,"SELECT 1\u{0000}",List.New());
+            Assert(!rejected.Ok); Assert(!rejected.UnknownOutcome); Assert(session.Connected);
+            started = Time.NowUs();
+            var result = pg.ExecuteParameterized(session,"INSERT INTO t VALUES ($1)",[pg.TextParameter("x")]);
+            Assert(!result.Ok); Assert(!result.Ready); Assert(result.UnknownOutcome);
+            AssertEq(result.Rows.Len(),0); Assert(!session.Connected);
+            if (mode == 1) {
+                AssertEq(result.Error,"timeout");
+                Assert(Time.NowUs()-started >= 80000 && Time.NowUs()-started < 2000000);
+            } else { AssertEq(result.Error,"missing_command_completion"); }
+            Assert(!pg.ExecuteParameterized(session,"SELECT 1",List.New()).UnknownOutcome);
+            AssertEq(observed.Receive(),5);
+        }
+    }
+}

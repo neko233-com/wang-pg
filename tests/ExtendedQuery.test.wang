@@ -34,3 +34,14 @@ fn RejectsEmbeddedNullInStatement() {
     var params: List<pg.QueryParameter> = List.New();
     Assert(!pg.ExtendedQuery("SELECT 1\u{0000}", params).Ok);
 }
+
+@Test
+fn QueryRequiresActualCompletionAndValidUtf8() {
+    var bare = pg.ParseSimpleQuery(pg.ReadyForQuery());
+    Assert(!bare.Ok); Assert(!bare.Ready); AssertEq(bare.Error,"missing_command_completion");
+    Assert(!bare.UnknownOutcome); // offline codec has not dispatched anything
+    var cols: List<string> = List.New(); cols.Push("v");
+    var invalid = pg.ParseSimpleQuery(pg.RowDescription(cols)+"440000000b000100000001ff"+pg.CommandComplete("SELECT 1")+pg.ReadyForQuery());
+    Assert(!invalid.Ok); AssertEq(invalid.Error,"invalid_utf8");
+    Assert(pg.ParseSimpleQuery("4900000004"+pg.ReadyForQuery()).Ok);
+}

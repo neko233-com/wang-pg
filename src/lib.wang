@@ -2,6 +2,7 @@
 // Includes bounded simple-query decoding and unnamed extended-query text frames. No socket or TLS layer.
 
 import baseenc;
+import utf8;
 
 fn HexByte(v: int64) -> string {
     const digits: string = "0123456789abcdef";
@@ -213,6 +214,7 @@ pub class Table {
     Nulls: List<List<bool>>;
     CommandTag: string;
     Ready: bool;
+    UnknownOutcome: bool;
     Error: string;
 }
 
@@ -225,8 +227,14 @@ fn CStringEnd(hex: string, start: int64, limit: int64) -> int64 {
     return -1;
 }
 
-fn DecodeText(hex: string, start: int64, end: int64) -> string {
-    return Crypto.HexDecode(hex.Substr(start as int32, (end - start) as int32));
+class DecodedText {
+    Ok: bool;
+    Text: string;
+}
+fn DecodeText(hex: string, start: int64, end: int64) -> DecodedText {
+    var bytes = Crypto.HexDecodeBytes(hex.Substr(start as int32, (end-start) as int32));
+    if (utf8.first_error(bytes) >= 0) { return new DecodedText { Ok: false, Text: "" }; }
+    return new DecodedText { Ok: true, Text: bytes.AsString() };
 }
 
 // A bounded, single-result text protocol stream ending in ReadyForQuery.
@@ -266,7 +274,9 @@ pub fn ParseSimpleQuery(hex: string) -> Table {
                 var name_end = CStringEnd(hex, p, body_end);
                 if (name_end < 0 || name_end + 38 > body_end) { err = "invalid_row_description"; break; }
                 if (ReadBE(hex, name_end + 34, 2) != 0) { err = "unsupported_binary_column"; break; }
-                columns.Push(DecodeText(hex, p, name_end));
+                var name = DecodeText(hex,p,name_end);
+                if (!name.Ok) { err = "invalid_utf8"; break; }
+                columns.Push(name.Text);
                 p = name_end + 38;
                 i += 1;
             }
@@ -287,7 +297,9 @@ pub fn ParseSimpleQuery(hex: string) -> Table {
                     row.Push(""); flags.Push(true);
                 } else {
                     if (flen > 2147483647 || p + flen * 2 > body_end) { err = "invalid_field_length"; break; }
-                    row.Push(DecodeText(hex, p, p + flen * 2)); flags.Push(false);
+                    var field = DecodeText(hex,p,p+flen*2);
+                    if (!field.Ok) { err = "invalid_utf8"; break; }
+                    row.Push(field.Text); flags.Push(false);
                     p += flen * 2;
                 }
                 i += 1;
@@ -297,9 +309,12 @@ pub fn ParseSimpleQuery(hex: string) -> Table {
         } else if (mtype == "43") {
             var e = CStringEnd(hex, body_start, body_end);
             if (completed || e < 0 || e + 2 != body_end) { err = "invalid_command_complete"; break; }
-            tag = DecodeText(hex, body_start, e);
+            var command = DecodeText(hex,body_start,e);
+            if (!command.Ok) { err = "invalid_utf8"; break; }
+            tag = command.Text;
             completed = true;
         } else if (mtype == "45") {
+            if (completed) { err = "error_after_completion"; break; }
             var p = body_start;
             var serverError = "";
             while (p < body_end && hex.Substr(p as int32, 2) != "00") {
@@ -307,9 +322,14 @@ pub fn ParseSimpleQuery(hex: string) -> Table {
                 p += 2;
                 var e = CStringEnd(hex, p, body_end);
                 if (e < 0) { break; }
-                if (code == "4d") { serverError = DecodeText(hex, p, e); }
+                if (code == "4d") {
+                    var detail = DecodeText(hex,p,e);
+                    if (!detail.Ok) { err = "invalid_utf8"; break; }
+                    serverError = detail.Text;
+                }
                 p = e + 2;
             }
+            if (err != "") { break; }
             if (p + 2 != body_end || hex.Substr(p as int32, 2) != "00") { err = "invalid_error_response"; break; }
             err = serverError;
             if (err == "") { err = "server_error"; }
@@ -320,18 +340,20 @@ pub fn ParseSimpleQuery(hex: string) -> Table {
             }
         } else if (mtype == "5a") {
             if (body_end - body_start != 2) { err = "invalid_ready"; break; }
+            if (!completed) { err = "missing_command_completion"; break; }
             var status = hex.Substr(body_start as int32, 2);
             if (status != "49" && status != "54" && status != "45") { err = "invalid_ready"; break; }
             ready = true;
         } else if (mtype == "31" || mtype == "32" || mtype == "6e" || mtype == "49") {
             if (body_start != body_end) { err = "invalid_empty_message"; }
+            if (mtype == "49") { if (completed || described) { err = "invalid_empty_query"; } else { completed = true; } }
         } else {
             err = "unsupported_message";
         }
         pos = body_end;
     }
     if (err == "" && !ready) { err = "missing_ready"; }
-    return new Table { Ok: err == "", Columns: columns, Rows: rows, Nulls: nulls, CommandTag: tag, Ready: ready, Error: err };
+    return new Table { Ok: err == "", Columns: columns, Rows: rows, Nulls: nulls, CommandTag: tag, Ready: ready, UnknownOutcome: false, Error: err };
 }
 
 fn Message(hex_type: string, body: string) -> string {
@@ -417,12 +439,15 @@ pub fn ExtendedQuery(sql: string, parameters: List<QueryParameter>) -> ExtendedF
 }
 
 // Development-only, sequential PostgreSQL TCP session. The entrypoint is
-// deliberately restricted to IPv4 loopback trust auth. No TLS or password.
+// deliberately restricted to IPv4 loopback trust or SCRAM auth. No TLS.
 pub class Session {
     Socket: int64;
     Connected: bool;
     Error: string;
     ReadyState: string;
+    TimeoutMs: int32;
+    DeadlineUs: int64;
+    Poll: bytes;
     fn Abort(error: string) {
         if (self.Connected) { Net.Close(self.Socket); }
         self.Connected = false;
@@ -432,7 +457,8 @@ pub class Session {
     fn SetReadyState(state: string) { self.ReadyState = state; }
     fn Close() {
         if (self.Connected) {
-            SendSessionHex(self.Socket, TerminateMessage());
+            BeginOperation(self);
+            SendSessionHex(self, TerminateMessage());
             Net.Close(self.Socket);
             self.Connected = false;
             self.ReadyState = "";
@@ -446,33 +472,65 @@ class SessionFrame {
     Body: string;
     Hex: string;
 }
-fn SendSessionHex(socket: int64, hex: string) -> bool {
+fn SocketPoll(socket: int64) -> bytes {
+    var poll = Bytes.New(16);
+    var id = socket;
+    for i in 0..8 { poll[i] = (id%256) as int32; id = id/256; }
+    return poll;
+}
+fn BeginOperation(session: Session) {
+    session.DeadlineUs = Time.NowUs() + (session.TimeoutMs as int64)*1000;
+}
+fn SessionTransportError(session: Session, fallback: string) -> string {
+    if (Time.NowUs() >= session.DeadlineUs) { return "timeout"; }
+    return fallback;
+}
+fn WaitSocket(session: Session, interest: int32) -> bool {
+    session.Poll[8] = interest;
+    while (Time.NowUs() < session.DeadlineUs) {
+        var remaining = session.DeadlineUs-Time.NowUs();
+        if (remaining <= 0) { return false; }
+        var wait = Math.Imin(1000,(remaining+999)/1000) as int32;
+        var ready = Net.TcpPoll(session.Poll,0,1,wait);
+        if (ready < 0) { return false; }
+        if (ready > 0) {
+            var mask = session.Poll[12];
+            if (mask >= 4 && (mask%(interest*2)) < interest) { return false; }
+            return Time.NowUs() < session.DeadlineUs;
+        }
+    }
+    return false;
+}
+fn SendSessionHex(session: Session, hex: string) -> bool {
     var data = Crypto.HexDecodeBytes(hex);
     var offset: int32 = 0;
-    while (offset < data.Len()) {
-        var count = Net.TryTcpSendWindow(socket, data, offset, data.Len()-offset);
+    while (offset < data.Len() && Time.NowUs() < session.DeadlineUs) {
+        var count = Net.TryTcpSendWindow(session.Socket, data, offset, data.Len()-offset);
+        if (count == -1) { if (!WaitSocket(session,2)) { return false; } continue; }
         if (count <= 0) { return false; }
         offset += count as int32;
     }
-    return true;
+    return offset == data.Len();
 }
 fn SessionReadExact(session: Session, count: int32) -> string {
     var data = Bytes.New(count);
     var offset: int32 = 0;
-    while (offset < count) {
+    while (offset < count && Time.NowUs() < session.DeadlineUs) {
         var got = Net.TryTcpRecvInto(session.Socket, data, offset, count-offset);
+        if (got == -1) { if (!WaitSocket(session,1)) { return ""; } continue; }
         if (got <= 0) { return ""; }
         offset += got as int32;
     }
+    if (offset != count) { return ""; }
     return Crypto.HexEncode(data);
 }
 fn SessionReadFrameBounded(session: Session, maximum: int32) -> SessionFrame {
     var header = SessionReadExact(session, 5);
-    if (header.Len() != 10) { return new SessionFrame { Ok: false, Error: "truncated_header", Kind: "", Body: "", Hex: "" }; }
+    if (header.Len() != 10) { return new SessionFrame { Ok: false, Error: SessionTransportError(session, "truncated_header"), Kind: "", Body: "", Hex: "" }; }
     var length = ReadBE(header, 2, 4);
     if (length < 4 || length > maximum) { return new SessionFrame { Ok: false, Error: "invalid_frame_length", Kind: "", Body: "", Hex: "" }; }
     var body = SessionReadExact(session, (length - 4) as int32);
-    if (body.Len() != (length - 4) * 2) { return new SessionFrame { Ok: false, Error: "truncated_body", Kind: "", Body: "", Hex: "" }; }
+    if (body.Len() != (length - 4) * 2) { return new SessionFrame { Ok: false, Error: SessionTransportError(session, "truncated_body"), Kind: "", Body: "", Hex: "" }; }
     return new SessionFrame { Ok: true, Error: "", Kind: header.Substr(0, 2), Body: body, Hex: header + body };
 }
 fn SessionReadFrame(session: Session) -> SessionFrame {
@@ -502,16 +560,18 @@ fn ReadyState(body: string) -> string {
     return "";
 }
 fn StartLocal(address: string, user: string, database: string, timeoutMilliseconds: int32) -> Session {
-    var session = new Session { Socket: 0, Connected: false, Error: "", ReadyState: "" };
+    var session = new Session { Socket: 0, Connected: false, Error: "", ReadyState: "", TimeoutMs: timeoutMilliseconds, DeadlineUs: 0, Poll: Bytes.New(0) };
     if (!ValidLocalAddress(address) || user == "" || database == "" || user.Len() > 1024 || database.Len() > 1024 || user.Contains("\u{0000}") || database.Contains("\u{0000}") || timeoutMilliseconds < 1 || timeoutMilliseconds > 60000) {
         session.Error = "invalid_local_connection_options";
         return session;
     }
+    BeginOperation(session);
     session.Socket = Net.TryTcpOpen(address, timeoutMilliseconds);
     if (session.Socket <= 0) { session.Error = "connect_failed"; return session; }
     session.Connected = true;
-    Net.SetTimeout(session.Socket, timeoutMilliseconds);
-    if (!SendSessionHex(session.Socket, StartupMessage(user, database))) { AbortSession(session, "startup_send_failed"); }
+    session.Poll = SocketPoll(session.Socket);
+    Net.TcpSetNonblocking(session.Socket,true);
+    if (!SendSessionHex(session, StartupMessage(user, database))) { AbortSession(session, SessionTransportError(session,"startup_send_failed")); }
     return session;
 }
 pub fn ConnectLocalTrust(address: string, user: string, database: string, timeoutMilliseconds: int32) -> Session {
@@ -575,7 +635,7 @@ fn AuthenticationText(hex: string) -> string {
 // cryptographically unpredictable nonce for every connection attempt.
 pub fn ConnectLocalScram(address: string, user: string, database: string, password: string, nonce: string, timeoutMilliseconds: int32) -> Session {
     if (!PrintableAscii(user, 1, 1024) || !PrintableAscii(password, 1, 1024) || !ValidNonce(nonce, 24, 128)) {
-        return new Session { Socket: 0, Connected: false, Error: "invalid_scram_options", ReadyState: "" };
+        return new Session { Socket: 0, Connected: false, Error: "invalid_scram_options", ReadyState: "", TimeoutMs: timeoutMilliseconds, DeadlineUs: 0, Poll: Bytes.New(0) };
     }
     var session = StartLocal(address, user, database, timeoutMilliseconds);
     if (!session.Connected) { return session; }
@@ -594,14 +654,14 @@ pub fn ConnectLocalScram(address: string, user: string, database: string, passwo
             var body = frame.Body.Substr(8,frame.Body.Len()-8);
             if (phase == 0 && code == 10 && HasScramMechanism(body)) {
                 var initial = CString("SCRAM-SHA-256")+IntHexBE(first.AsBytes().Len(),4)+Crypto.HexEncode(first);
-                if (!SendSessionHex(session.Socket,Message("70",initial))) { AbortSession(session,"authentication_send_failed"); return session; }
+                if (!SendSessionHex(session,Message("70",initial))) { AbortSession(session,SessionTransportError(session,"authentication_send_failed")); return session; }
                 phase = 1;
             } else if (phase == 1 && code == 11) {
                 var serverFirst = AuthenticationText(body);
                 var final = ScramClientFinal(bare,serverFirst,password);
                 if (!final.Ok) { AbortSession(session,final.Error); return session; }
                 expected = final.ExpectedServerSignatureB64;
-                if (!SendSessionHex(session.Socket,Message("70",Crypto.HexEncode(final.ClientFinal)))) { AbortSession(session,"authentication_send_failed"); return session; }
+                if (!SendSessionHex(session,Message("70",Crypto.HexEncode(final.ClientFinal)))) { AbortSession(session,SessionTransportError(session,"authentication_send_failed")); return session; }
                 phase = 2;
             } else if (phase == 2 && code == 12) {
                 if (!ScramVerifyServerFinal(AuthenticationText(body),expected)) { AbortSession(session,"server_signature_mismatch"); return session; }
@@ -624,35 +684,42 @@ pub fn CloseSession(session: Session) {
     session.Close();
 }
 fn SessionFailure(error: string) -> Table {
-    return new Table { Ok: false, Columns: List.New(), Rows: List.New(), Nulls: List.New(), CommandTag: "", Ready: false, Error: error };
+    return new Table { Ok: false, Columns: List.New(), Rows: List.New(), Nulls: List.New(), CommandTag: "", Ready: false, UnknownOutcome: false, Error: error };
+}
+fn SessionUnknown(error: string) -> Table {
+    return new Table { Ok: false, Columns: List.New(), Rows: List.New(), Nulls: List.New(), CommandTag: "", Ready: false, UnknownOutcome: true, Error: error };
 }
 pub fn ExecuteParameterized(session: Session, sql: string, parameters: List<QueryParameter>) -> Table {
     if (!session.Connected || session.ReadyState == "") { return SessionFailure("not_connected"); }
     var frames = ExtendedQuery(sql, parameters);
     if (!frames.Ok) { return SessionFailure(frames.Error); }
-    if (!SendSessionHex(session.Socket, frames.Parse + frames.Bind + frames.Describe + frames.Execute + frames.Sync)) { AbortSession(session, "query_send_failed"); return SessionFailure("query_send_failed"); }
+    BeginOperation(session);
+    if (!SendSessionHex(session, frames.Parse + frames.Bind + frames.Describe + frames.Execute + frames.Sync)) {
+        var error = SessionTransportError(session,"query_send_failed");
+        AbortSession(session,error); return SessionUnknown(error);
+    }
     var transcript = "";
     var guard: int32 = 0;
     while (guard < 4096) {
         guard += 1;
         var frame = SessionReadFrame(session);
-        if (!frame.Ok) { AbortSession(session, frame.Error); return SessionFailure(frame.Error); }
+        if (!frame.Ok) { AbortSession(session, frame.Error); return SessionUnknown(frame.Error); }
         // Asynchronous notices and parameter status are deliberately ignored.
         if (frame.Kind != "4e" && frame.Kind != "53") {
-            if (transcript.Len() + frame.Hex.Len() > 4194304) { AbortSession(session, "response_limit"); return SessionFailure("response_limit"); }
+            if (transcript.Len() + frame.Hex.Len() > 4194304) { AbortSession(session, "response_limit"); return SessionUnknown("response_limit"); }
             transcript += frame.Hex;
         }
         if (frame.Kind == "5a") {
             var state = ReadyState(frame.Body);
-            if (state == "") { AbortSession(session, "invalid_ready"); return SessionFailure("invalid_ready"); }
+            if (state == "") { AbortSession(session, "invalid_ready"); return SessionUnknown("invalid_ready"); }
             var result = ParseSimpleQuery(transcript);
-            if (!result.Ready) { AbortSession(session, result.Error); return result; }
+            if (!result.Ready) { AbortSession(session, result.Error); return SessionUnknown(result.Error); }
             session.SetReadyState(state);
             return result;
         }
     }
     AbortSession(session, "query_message_limit");
-    return SessionFailure("query_message_limit");
+    return SessionUnknown("query_message_limit");
 }
 
 pub fn BeginTransaction(session: Session) -> Table {
@@ -660,7 +727,7 @@ pub fn BeginTransaction(session: Session) -> Table {
     var result = ExecuteParameterized(session, "BEGIN", List.New());
     if (result.Ok && session.ReadyState != "transaction") {
         AbortSession(session, "unexpected_transaction_state");
-        return SessionFailure("unexpected_transaction_state");
+        return SessionUnknown("unexpected_transaction_state");
     }
     return result;
 }
@@ -669,7 +736,7 @@ pub fn CommitTransaction(session: Session) -> Table {
     var result = ExecuteParameterized(session, "COMMIT", List.New());
     if (result.Ok && session.ReadyState != "idle") {
         AbortSession(session, "unexpected_transaction_state");
-        return SessionFailure("unexpected_transaction_state");
+        return SessionUnknown("unexpected_transaction_state");
     }
     return result;
 }
@@ -678,7 +745,7 @@ pub fn RollbackTransaction(session: Session) -> Table {
     var result = ExecuteParameterized(session, "ROLLBACK", List.New());
     if (result.Ok && session.ReadyState != "idle") {
         AbortSession(session, "unexpected_transaction_state");
-        return SessionFailure("unexpected_transaction_state");
+        return SessionUnknown("unexpected_transaction_state");
     }
     return result;
 }

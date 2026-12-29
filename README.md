@@ -45,8 +45,8 @@ and call `CloseSession` when finished.
 This is a sequential development client, not a production remote database
 driver. It supports one result per query, localhost trust authentication,
 text parameters and results. No TLS, SCRAM login, pooling or concurrent
-session use. The underlying Net connect/receive/send operations may trap;
-the timeout is per socket I/O, not a total deadline. No real external
+session use. Current transport deadlines and uncertain outcomes are described below.
+No real external
 database or passwords have been used.
 
 ### Local acceptance
@@ -100,9 +100,9 @@ signature, AuthenticationOk, then idle ReadyForQuery in that order. It rejects
 a trust/cleartext/MD5 downgrade, PLUS-only offer, invalid challenge, and bad
 server proof rather than treating connection setup as success. Startup/query
 wire writes and reads use recoverable TCP byte windows. Startup frames are
-bounded at 8 KiB, and connect is bounded. Per-socket I/O timeout and bounded
-PBKDF2 work are not an absolute total-operation deadline, and OS ownership or
-setup failures may still trap. No automatic query retry.
+bounded at 8 KiB, and connect is bounded. The next deadline stage shares one monotonic transport deadline across
+connect and startup. Bounded CPU parsing/PBKDF2 is not preempted; OS ownership
+or setup failures may still trap. No automatic query retry.
 
 Current Mac arm64 compiler: strict VM/native 14/14 each. Local TCP fake peer
 verified downgrade rejection, unsupported mechanism, nonce failure before proof,
@@ -114,3 +114,34 @@ credentials and independently generated nonces passed, SQL-injection-shaped
 Unicode bound data, transaction rollback and commit checked. Container and
 owned scratch removed. This is not remote production login, TLS, channel
 binding, SASLprep, pooling or Linux native execution.
+
+## Monotonic session deadlines and unknown outcomes (2026-12-29)
+
+Both local trust and SCRAM sessions now use a single monotonic transport
+deadline for TCP connect plus startup and authentication exchanges. Each
+`ExecuteParameterized` dispatch resets one deadline after local frame
+validation; nonblocking reads/writes and readiness waits share it through
+ReadyForQuery. Bounded CPU parsing and PBKDF2 are not preempted, and this is
+not a server statement timeout or cancellation protocol. `CloseSession` makes
+a bounded best-effort Terminate write, then closes; a faulted connection is
+already closed and does not send further frames.
+
+Result `UnknownOutcome=true` is set on post-dispatch send, transport, framing
+or incomplete-response failure; the client closes and returns no partial
+rows. A local validation failure is not dispatched and has
+`UnknownOutcome=false`. A valid server ErrorResponse and ReadyForQuery is a
+known error (including failed transaction state), not an uncertain transport
+failure. ReadyForQuery without CommandComplete or EmptyQueryResponse is not
+a success. Invalid UTF-8 in decoded text is rejected, not silently replaced.
+Never replay uncertain SQL writes or assume a timeout rolled back a server
+commit; application-level idempotency and reconciliation are required.
+
+Current Mac arm64 compiler: strict VM/native 16/16 each. Local fake TCP
+fixtures enforce shared startup/query deadlines, no duplicate Execute after
+partial response, no false success from bare ReadyForQuery and no corrupted
+UTF-8. Standalone VM/native AOT reran against a separate disposable PostgreSQL
+16.16 Alpine fixture with the same caps: authenticated bound transactions,
+real duplicate-key known error and failed-transaction recovery, and deliberate
+3-second query interrupted by a 1-second client deadline producing unknown
+outcome/closed connection. Exact owned container and scratch removed.
+No real external database or cross-platform production claim.
