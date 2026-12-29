@@ -67,5 +67,7 @@ StartupMessage, successful verified SCRAM, typed transaction/commit plus
 wrong CA/name/password and ten fresh sessions passed. Independent server
 observed exact row `1:123.40:00ff78:2000-01-01:1.25:英雄茶`; owned network,
 container, credentials and scratch removed. New public same-snapshot cold
-package actual gate pending; no live external/user DB, SCRAM-PLUS, other
+package gate now passed below; no live external/user DB, SCRAM-PLUS, other
 platform or generalized production claim.
+
+Exact **cold public same-snapshot** source `ef4873e77145f69e919c840cae8a10c28cedc971` passed with fresh isolated WANG_HOME and v3 root+tls lock SHA256 `0aa5ae8d754fb6244cff876eea30186e09b6adc4be171f394b0597bb2653d47d`, strict consumer (6 modules / 205 functions / 32 structs). Frozen Wang1.0.10 compiler `b0f1664c7dc80e63d75d9bc056843f7ec85a7c25c75868f59c0381fcb2a8baed`, existing archive `9bda5bfc1e5182466f9e6c549024d1f9ea379581528a81cf1ae3f8aca7ab0292`, native Linux x64 ELF `18b5832c881cd7d666f4a002e7cba490cdeb9fb0912dc47caeb705ca5384d4ed`. Actual disposable TLS-only PostgreSQL16.16, typed transaction and independently committed row, wrong CA/name/password, 10 fresh sessions, mandatory plaintext rejection and owned network/container/cold cache cleanup all passed. No external database, wider auth or other platform claim.

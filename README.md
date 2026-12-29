@@ -281,4 +281,4 @@ earlier source; this transport refactor's new actual database regression and
 optional TLS gate are pending local resource availability. No new live
 TLS or production claim.
 
-Optional same-repo `tls` child now provides the mandatory exact PostgreSQL SSLRequest S-only, verified CA/name TLS1.3 then root SCRAM/typed operations. Actual disposable TLS-only PG16.16 local native Linux x64 typed commit and negative trust/auth/no-startup proof passed; cold public package gate pending. Root remains TLS-free. See tls/README.md.
+Optional same-repo `tls` child now provides the mandatory exact PostgreSQL SSLRequest S-only, verified CA/name TLS1.3 then root SCRAM/typed operations. Actual disposable TLS-only PG16.16 local native Linux x64 typed commit and negative trust/auth/no-startup proof passed; exact cold public package gate passed. Root remains TLS-free. See tls/README.md.
