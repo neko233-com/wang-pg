@@ -9,8 +9,8 @@ description: "Use PostgreSQL local wire protocol, bounded SCRAM startup, paramet
 Use the exact package API, not a guessed standard-library equivalent.
 
 - Package: `wang-pg`, manifest version `0.1.0`, entry `src/lib.wang`.
-- Source revision: `01ce1b73e797532e48ce15353433acaa2a960e63` (reviewed source, not a release tag).
-- Catalog source evidence: `01ce1b73e797532e48ce15353433acaa2a960e63` (historical proof may differ from the source revision).
+- Source revision: `ef4873e77145f69e919c840cae8a10c28cedc971` (reviewed source, not a release tag).
+- Catalog source evidence: `ef4873e77145f69e919c840cae8a10c28cedc971` (historical proof may differ from the source revision).
 - Declared dependency aliases: none. Preserve a checked lock and the configured shared cache.
 - Read `wang.toml`, `src/lib.wang`, and `README.md` before implementing a consumer; exact signatures and limitations live there. Relative imports are case-sensitive.
 - For a new consumer, the named-ref descriptor is `pg = { git = "https://github.com/neko233-com/wang-pg", branch = "main" }` under `[dependencies]`. Verify the resolved commit against the source you reviewed and retain its exact lock. Import with `import pg;`. Do not silently update an existing lock.
@@ -23,11 +23,11 @@ Use the exact package API, not a guessed standard-library equivalent.
 - Check Ready and UnknownOutcome; do not replay a timed-out write or assume server rollback.
 - Use ExecuteBinary with explicitly typed OID parameters, observed UTF8 client encoding and caller column/row/total-byte limits. Inspect BinaryCell.Kind and typed fields; NULL/empty bytes/text differ. Known valid SQLSTATE preserves Ready transaction status; any malformed/unsupported/timeout after dispatch closes and returns UnknownOutcome. Run integration/RunBinarySession.sh only against its own disposable cached PG.
 - Use finite Float32Parameter/Float64Parameter and matching BinaryCell typed fields for exact IEEE bits; DateDaysParameter uses signed days since 2000-01-01; NumericParameter/DecodeBinaryNumeric preserve exact decimal Text/NumericScale with ≤1000 expanded digits. Inspect Kind and TypeModifier; server typmod may round independently. Run integration/RunNumericSession.sh against only own disposable cached PG.
-- The owned root SessionTransport seam is for trusted optional adapters only; AuthenticateScram sends startup/SCRAM once over already verified transport when used by a secure child. Existing root local APIs remain plaintext/no TLS import; this seam is checked preflight, not a new actual TLS proof.
+- Root SessionTransport is a trusted adapter seam. Optional tls child (tls/.agents/skills/wang-pg-tls/SKILL.md) requires exact SSLRequest S, supplied trusted DER CA/name, then SCRAM once, no downgrade. Actual local-source TLS-only PG16.16 passed; cold new child pending. Root remains plaintext.
 
 ## Boundaries
 
-- Local-only trust/SCRAM subset; no remote TLS, SASLprep or full database production guarantee.
+- Root local trust/SCRAM subset; optional tls child verified native Linux x64 TLS1.3 SSLRequest, no remote external service or other platform guarantee; no SASLprep.
 - Explicit binary subset: bool, signed int2/4/8, selected text/varchar/char, bytea, finite float32/64, finite DATE, exact NUMERIC≤1000 digits and typed null. Reject nonfinite, out-of-range/oversized or unsupported OID and no implicit coercion, COPY, cursor, statement cache, multi-results or replay.
 
 ## Local validation
