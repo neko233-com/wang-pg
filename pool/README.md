@@ -77,3 +77,11 @@ temporary container/scratch removed. No external/user DB.
 
 Acquire exact public root + pool same-source snapshot in one v3 lock, no
 implicit floating runtime; exact cold receipt follows publication.
+
+Current exact public root+pool snapshot
+`6d079526be2438a5bb7c72bd40f890bd50db1381` fresh two-row v3 lock
+`4274f7cc79761f857a4ae9992d02f7ef8ad205e308f8a64353efaf4f5707e4a4`,
+Git disabled after acquisition: ordinary strict5/206/33, nested installed
+list1 and VM/native1/1, lock unchanged. Run
+`WANG_GATE_COMPILER=wang bash pool/RunColdPool.sh <exact pin>` from parent.
+This is separate from the actual disposable database fixture.
