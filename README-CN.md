@@ -133,3 +133,5 @@ owned transport、原截止时间且只发一次。seam 本身不代表加密保
 错误读窗口、无重复 startup），相邻 5 会话及 3 二进制查询测试
 严格 VM/native 通过。上文真实 PG16 是旧阶段证据，本次实际 DB
 回归与 TLS 验收待本地资源空闲，未宣称新真实 TLS/生产完成。
+
+可选同仓 tls 子包强制 PostgreSQL SSLRequest S、独立 CA/名称 TLS1.3 验证后才发送 Startup/SCRAM；实际 TLS 专用 PG16.16 临时实例原生 Linux x64 验证强类型提交、错误信任/密码且 N/X 不发送启动报文。公共同仓冷安装验收待完成，根包无 TLS 依赖，见 tls/README.md。

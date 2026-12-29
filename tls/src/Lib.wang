@@ -1,0 +1,36 @@
+// Optional PostgreSQL TLS1.3 adapter, shared raw transport from tlsraw.
+import pg;
+import tlsraw;
+class SecureTransport implements pg.SessionTransport {
+    Pipe:tlsraw.Pipe;
+    fn ReadExact(count:int32,deadline:int64) -> pg.TransportRead {
+        const result=self.Pipe.ReadExact(count,deadline);
+        return new pg.TransportRead { Ok:result.Ok, Data:result.Data };
+    }
+    fn WriteAll(data:bytes,deadline:int64) -> bool {
+        return self.Pipe.WriteAll(data,deadline).Ok;
+    }
+    fn Close() { self.Pipe.Close(); }
+}
+// Fixed 8-byte PostgreSQL SSLRequest (length 8, request code 80877103).
+// Only an exact single S byte is accepted; N/other closes. The TLS adapter
+// never sends startup or SCRAM material until verified upgrade succeeded.
+pub fn ConnectTlsScram(address:string,trustedName:string,caDer:bytes,user:string,database:string,password:string,nonce:string,timeoutMs:int32) -> pg.Session {
+    if (!pg.ValidScramOptions(user,database,password,nonce,timeoutMs)) { return pg.ClosedSession("invalid_scram_options",timeoutMs); }
+    const deadline=Time.NowUs()+(timeoutMs as int64)*1000;
+    const pipe=tlsraw.Open(address,trustedName,caDer,deadline);
+    if (!pipe.IsOpen()) { return pg.ClosedSession(pipe.Error,timeoutMs); }
+    const request=pipe.WritePlainPrelude(Crypto.HexDecodeBytes("0000000804d2162f"),deadline);
+    if (!request.Ok) { pipe.Close(); return pg.ClosedSession(request.Error,timeoutMs); }
+    const response=pipe.ReadPlainPrelude(1,deadline);
+    if (!response.Ok) { pipe.Close(); return pg.ClosedSession(response.Error,timeoutMs); }
+    if (response.Data[0]!=83) {
+        var reason="invalid_sslresponse"; if (response.Data[0]==78) { reason="tls_not_offered"; }
+        pipe.Close(); return pg.ClosedSession(reason,timeoutMs);
+    }
+    const upgraded=pipe.Upgrade(deadline);
+    if (!upgraded.Ok || !pipe.IsVerified()) { pipe.Close(); return pg.ClosedSession(upgraded.Error,timeoutMs); }
+    const session=new pg.Session { Transport:new SecureTransport { Pipe:pipe }, Started:false, Connected:true, Error:"", ReadyState:"", ClientEncoding:"", TimeoutMs:timeoutMs, DeadlineUs:deadline };
+    session.AuthenticateScram(user,database,password,nonce);
+    return session;
+}

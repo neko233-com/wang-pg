@@ -1,0 +1,52 @@
+// Exact SSLRequest negative local peers + TLS-only disposable PG server.
+import pg;
+import pg_tls;
+fn Exact(socket:int64,count:int32) -> bytes {
+    const data=Bytes.New(count); var used:int32=0;
+    while (used<count) { const n=Net.TryTcpRecvInto(socket,data,used,count-used); if (n<=0) { break; } used+=n; }
+    return data.Slice(0,used);
+}
+fn RefusePeer(address:Channel<string>,done:Channel<int>,mode:int32) {
+    const listener=Net.TcpListen("127.0.0.1:0"); Net.TcpSetNonblocking(listener,true); address.Send(Net.LocalAddr(listener));
+    const deadline=Time.NowUs()+2000000; var socket=Net.TcpAccept(listener);
+    while (socket==-1 && Time.NowUs()<deadline) { Time.SleepMs(1); socket=Net.TcpAccept(listener); }
+    if (socket<=0) { Net.Close(listener); done.Send(0); return; }
+    Net.TcpSetNonblocking(socket,false); Net.SetTimeout(socket,1000);
+    if (Crypto.HexEncode(Exact(socket,8))!="0000000804d2162f") { Net.Close(socket); Net.Close(listener); done.Send(0); return; }
+    if (mode==0) { Net.TcpSend(socket,"N"); } else { Net.TcpSend(socket,"X"); }
+    const extra=Exact(socket,1); Net.Close(socket); Net.Close(listener);
+    if (extra.Len()==0) { done.Send(1); } else { done.Send(0); }
+}
+fn main() {
+    const args=Os.Args(); AssertEq(args.Len(),17);
+    const endpoint=args[0]; const password=args[1]; const ca=Sys.FsReadByteBuf(args[2]); const badCa=Sys.FsReadByteBuf(args[3]);
+    for mode in [0,1] {
+        const addr:Channel<string> = Channel.Create(1); const done:Channel<int> = Channel.Create(1);
+        wang func RefusePeer(addr,done,mode);
+        const denied=pg_tls.ConnectTlsScram(addr.Receive(),"localhost",ca,"synthetic_user","synthetic_db","synthetic_password","0123456789abcdef0123456789abcdef",1000);
+        Assert(!denied.Connected);
+        if (mode==0) { AssertEq(denied.Error,"tls_not_offered"); } else { AssertEq(denied.Error,"invalid_sslresponse"); }
+        AssertEq(done.Receive(),1);
+    }
+    const wrongCa=pg_tls.ConnectTlsScram(endpoint,"localhost",badCa,"postgres","wang",password,args[4],2000); Assert(!wrongCa.Connected);
+    const wrongName=pg_tls.ConnectTlsScram(endpoint,"wrong.example.test",ca,"postgres","wang",password,args[5],2000); Assert(!wrongName.Connected);
+    const wrongPassword=pg_tls.ConnectTlsScram(endpoint,"localhost",ca,"postgres","wang",password+"wrong",args[6],2000); Assert(!wrongPassword.Connected); AssertEq(wrongPassword.Error,"startup_rejected");
+    for i in 0..10 {
+        const session=pg_tls.ConnectTlsScram(endpoint,"localhost",ca,"postgres","wang",password,args[i+7],2500);
+        if (!session.Connected) { Io.Println(session.Error); }
+        Assert(session.Connected && session.ReadyState=="idle" && session.ClientEncoding=="UTF8");
+        const ssl=pg.ExecuteBinary(session,"SELECT ssl,version FROM pg_stat_ssl WHERE pid=pg_backend_pid()",List.New(),4,1,65536);
+        if (!ssl.Ok) { Io.Println(ssl.Error); }
+        Assert(ssl.Ok && ssl.Rows.Len()==1); Assert(ssl.Rows.Get(0).Get(0).Boolean); AssertEq(ssl.Rows.Get(0).Get(1).Text,"TLSv1.3");
+        if (i==0) {
+            Assert(pg.BeginTransaction(session).Ok);
+            var params:List<pg.BinaryParameter> = List.New(); params.Push(pg.Int64Parameter(1)); params.Push(pg.NumericParameter("123.40")); params.Push(pg.BytesParameter(Crypto.HexDecodeBytes("00ff78"))); params.Push(pg.DateDaysParameter(0)); params.Push(pg.Float64Parameter(1.25)); params.Push(pg.BinaryTextParameter("英雄茶"));
+            const write=pg.ExecuteBinary(session,"INSERT INTO secure_fixture VALUES($1,$2,$3,$4,$5,$6)",params,4,1,65536); Assert(write.Ok);
+            Assert(pg.CommitTransaction(session).Ok);
+            const row=pg.ExecuteBinary(session,"SELECT price,payload,day,score,name FROM secure_fixture WHERE id=$1",[pg.Int64Parameter(1)],8,1,65536);
+            Assert(row.Ok); AssertEq(row.Rows.Get(0).Get(0).Text,"123.40"); AssertEq(Crypto.HexEncode(row.Rows.Get(0).Get(1).Data),"00ff78"); AssertEq(row.Rows.Get(0).Get(2).DateDaysSince2000,0); AssertEq(row.Rows.Get(0).Get(3).Float64Value,1.25); AssertEq(row.Rows.Get(0).Get(4).Text,"英雄茶");
+        }
+        pg.CloseSession(session); pg.CloseSession(session); Assert(!session.Connected);
+    }
+    Io.Println("PostgreSQL TLSv1.3 SSLRequest S-only, verified SCRAM/typed commit, N/X no startup, wrong CA/name/password and 10 fresh sessions passed");
+}

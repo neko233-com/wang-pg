@@ -1,0 +1,71 @@
+# wang-pg-tls
+
+Optional native Linux x64 TLS1.3 verified transport for the existing bounded
+PostgreSQL root SCRAM client. Root remains TLS-free; shared core
+`tlsraw` owns TCP/TLS upgrade/windows. This package sends only the exact
+8-byte PostgreSQL SSLRequest, requires response S (N or any other response
+fails closed), verifies the supplied DER CA and independent DNS/IPv4 SAN
+before constructing the root Session or sending StartupMessage/SCRAM
+authentication. No plaintext fallback.
+
+## Install and build
+
+```toml
+[dependencies]
+pg = { git = "https://github.com/neko233-com/wang-pg", branch = "main" }
+pg_tls = { git_package = { origin = "https://github.com/neko233-com/wang-pg", branch = "main", subdir = "tls" } }
+```
+
+Install one child alias at an exact reviewed reachable commit:
+`wang get . --install pg_tls --commit <commit> --reachable`.
+Root and child must resolve one immutable same-origin application v3 lock;
+no child self-referential lock. Requires core optional `tlsraw` builtin
+`d9bab37daee7e657938592608fd75c2f3614e76f` or later and matching explicit
+trusted `WANG_TLS_STATIC_ARCHIVE`/`WANG_TLS_UNWIND_ARCHIVE`. Build native
+`x86_64-unknown-linux-musl` only. Actual TLS VM/WBC/Mac/Windows deployment
+not supported.
+
+```wang
+import pg;
+import pg_tls;
+const session = pg_tls.ConnectTlsScram("127.0.0.1:5432", "db.example.com", caDer,
+    user, database, password, nonce, 2000);
+if (session.Connected) {
+    const result = pg.ExecuteBinary(session, "SELECT price FROM items WHERE id=$1",
+        [pg.Int64Parameter(7)], 4, 4, 65536);
+    if (result.Ok) { /* read exact typed result */ }
+    pg.CloseSession(session);
+}
+```
+
+Caller authorizes numeric IPv4 endpoint and separately trusted name, one DER
+CA and fresh unpredictable SCRAM nonce. TLS1.3 exact no ALPN; no DNS, system
+roots, trust bypass, TLS1.2, client certs, automatic replay or fallback.
+Existing SCRAM-SHA-256 ASCII policy and server proof verification, no SCRAM-
+PLUS/channel-binding or SASLprep claim. Initial single absolute 1–60000 ms
+deadline covers dial, SSLRequest, verified upgrade, StartupMessage and SCRAM.
+Existing text/typed binary query bounds, SQLSTATE vs unknown outcome and
+transaction semantics remain in root package. Never replay uncertain writes.
+
+## Reproducer
+
+`scripts/RunNativeGate.sh <exact public source commit>` creates isolated
+cold WANG_HOME, exact same root/child lock, private internal Kiri network and
+cached PostgreSQL16 ARM64 TLS-required server plus native x64 client.
+Synthetic fresh certificates/credentials/nonces. Independent local N/X
+SSLRequest peers should observe no startup bytes before close; wrong CA/name/
+password, TLS version, typed transaction and independent server observation
+are included. No host port, external service, or existing database touched.
+
+Actual local shared tlsraw source proof: strict consumer and native Linux
+x64 static compile, frozen Mac Wang compiler SHA256 `2aa7241d357f2ec864f8c900bb209034dd761345bdf282c3cfbff1259511ee73`,
+raw TLS archive SHA256 `9bda5bfc1e5182466f9e6c549024d1f9ea379581528a81cf1ae3f8aca7ab0292`,
+client ELF `b30ec564cc9f18a9606504e9bb6170410abc615b82fe799c791e16a10876ec1a`.
+Disposable cached PostgreSQL16.16 ARM64 Kiri 256MiB/1CPU + x64 client
+128MiB/1CPU, TLS1.3 mandatory, independent N/X SSLRequest peers observe no
+StartupMessage, successful verified SCRAM, typed transaction/commit plus
+wrong CA/name/password and ten fresh sessions passed. Independent server
+observed exact row `1:123.40:00ff78:2000-01-01:1.25:英雄茶`; owned network,
+container, credentials and scratch removed. New public same-snapshot cold
+package actual gate pending; no live external/user DB, SCRAM-PLUS, other
+platform or generalized production claim.
