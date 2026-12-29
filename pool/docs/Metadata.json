@@ -1,0 +1,60 @@
+{
+  "format": "wang-api-metadata/1",
+  "entries": [
+    {
+      "id": "wang-pg-pool::class:Lease",
+      "en": {
+        "summary": "Immutable opaque lease token.",
+        "details": "Public Ok/Error; private pool digest, slot and generation cannot be constructed/accessed externally in checked source. Pass to same pool only; stale/cross-owner refusal."
+      },
+      "zh-CN": {
+        "summary": "不可变不透明租用令牌。",
+        "details": "公开 Ok/Error；私有池摘要、槽和代际禁止外部直接访问/构造；仅传给原池，失效/跨池拒绝。"
+      }
+    },
+    {
+      "id": "wang-pg-pool::class:PoolStats",
+      "en": {
+        "summary": "Detached bounded slot counts.",
+        "details": "Capacity/Leased/Idle/Empty, Closed/Error. A disconnected leased slot remains leased until Release; call Sweep for expired idle."
+      },
+      "zh-CN": {
+        "summary": "独立有界槽统计。",
+        "details": "Capacity/Leased/Idle/Empty、Closed/Error。断开但仍租用槽须 Release；Sweep 清理过期空闲。"
+      }
+    },
+    {
+      "id": "wang-pg-pool::class:ReleaseResult",
+      "en": {
+        "summary": "Explicit lease-release receipt.",
+        "details": "Ok marks accepted token; Reused true only exact healthy idle DISCARD ALL success. Reused false means discarded/reset_failed; no hidden query replay."
+      },
+      "zh-CN": {
+        "summary": "显式释放回执。",
+        "details": "Ok 表示 token 被接受；仅健康 idle 精确 DISCARD ALL 后 Reused=true。否则关闭或 reset_failed，不重放。"
+      }
+    },
+    {
+      "id": "wang-pg-pool::interface:Pool",
+      "en": {
+        "summary": "Single-owner operation-only pool.",
+        "details": "Acquire(nonce), IsActive(lease), ReadyState, ExecuteBinary(lease,sql,parameters,maxColumns,maxRows,maxReplyBytes), Begin/Commit/Rollback(lease), Release(lease), Sweep(), Stats(), Close(). No raw Session, waiting or concurrency guarantee; always release and close explicitly."
+      },
+      "zh-CN": {
+        "summary": "单所有者操作式连接池。",
+        "details": "Acquire(nonce)、IsActive(lease)、ReadyState、ExecuteBinary(lease,sql,parameters,maxColumns,maxRows,maxReplyBytes)、Begin/Commit/Rollback(lease)、Release(lease)、Sweep()、Stats()、Close()。不暴露会话，不等待、不保证并发；显式释放关闭。"
+      }
+    },
+    {
+      "id": "wang-pg-pool::function:NewLocalScramPool",
+      "en": {
+        "summary": "Construct a bounded loopback SCRAM pool.",
+        "details": "Literal 127.0.0.1:port, 1–64 slots, 1–60000ms per operation, idle0–600000ms (0 no reuse). Caller unique32B CSPRNG seed lower hex, fresh nonce per Acquire. Private password, no guaranteed memory zeroization; no TLS pool."
+      },
+      "zh-CN": {
+        "summary": "创建有界本机 SCRAM 池。",
+        "details": "字面127.0.0.1:port、1–64槽、单操作1–60000ms、空闲0–600000ms（0不复用）。调用方唯一32字节 CSPRNG 小写 hex 种子、每次新鲜 nonce。私有密码，不保证内存清零，无 TLS 池。"
+      }
+    }
+  ]
+}

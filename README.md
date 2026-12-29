@@ -321,3 +321,5 @@ local SCRAM pooling (1–64 slots, opaque private generation lease token,
 verified DISCARD ALL reset or hard-close). Current root stays unchanged.
 Actual PG16.16 local VM/native and private-field checks verified, no TLS
 pool/multi-thread/remote production guarantee.
+
+Generated [API reference](docs/Api.md): checked signatures and explicitly scoped bilingual behavior.

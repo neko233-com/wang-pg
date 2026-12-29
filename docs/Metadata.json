@@ -1,0 +1,115 @@
+{
+  "format": "wang-api-metadata/1",
+  "entries": [
+    {
+      "id": "wang-pg::class:BinaryParameter",
+      "en": {
+        "summary": "Checked binary OID parameter.",
+        "details": "Valid flag, exact OID and owned raw encoding; invalid descriptors fail before dispatch. Typed null is distinct from zero-length data."
+      },
+      "zh-CN": {
+        "summary": "经检查的二进制 OID 参数。",
+        "details": "检查 Valid，精确 OID 和自有原始编码；非法描述符派发前失败。typed null 与零字节不同。"
+      }
+    },
+    {
+      "id": "wang-pg::class:BinaryCell",
+      "en": {
+        "summary": "Exact typed result cell.",
+        "details": "Kind discriminates null, scalar, bytes, decimal, date, naive timestamp, UTC instant and UUID; read only matching typed fields. UUID raw Data and canonical lowercase Text; timestamps use int64 TimestampMicrosecondsSince2000."
+      },
+      "zh-CN": {
+        "summary": "精确强类型结果单元。",
+        "details": "Kind 区分 null、标量、字节、十进制、日期、无时区/UTC 时间戳及 UUID；仅访问匹配字段，UUID 原字节和小写文本，时间戳为 int64 微秒。"
+      }
+    },
+    {
+      "id": "wang-pg::class:BinaryColumn",
+      "en": {
+        "summary": "Server binary column metadata.",
+        "details": "Name, Oid, raw width and TypeModifier remain server-declared; no guessed type or timezone conversion."
+      },
+      "zh-CN": {
+        "summary": "服务端二进制列元数据。",
+        "details": "名称、OID、宽度及 TypeModifier 保留服务端声明，不猜测类型或时区转换。"
+      }
+    },
+    {
+      "id": "wang-pg::class:BinaryTable",
+      "en": {
+        "summary": "Bounded binary query receipt.",
+        "details": "Ok/Ready/SqlState distinguish known response; UnknownOutcome after attempted dispatch closes, never replay; malformed or unsupported rows are not partially returned."
+      },
+      "zh-CN": {
+        "summary": "有界二进制查询回执。",
+        "details": "Ok/Ready/SqlState 区分已知响应；派发后 UnknownOutcome 关闭，不重放；非法/不支持结果无部分行。"
+      }
+    },
+    {
+      "id": "wang-pg::function:TimestampMicrosecondsParameter",
+      "en": {
+        "summary": "Bind exact naive PostgreSQL timestamp.",
+        "details": "OID1114; signed microseconds since 2000-01-01, finite [-211813488000000000,9223371331200000000), no Unix epoch or timezone conversion."
+      },
+      "zh-CN": {
+        "summary": "绑定精确无时区 PG 时间戳。",
+        "details": "OID1114；2000-01-01 起有符号微秒，有限区间 [-211813488000000000,9223371331200000000)，非 Unix epoch，不进行时区转换。"
+      }
+    },
+    {
+      "id": "wang-pg::function:TimestampWithTimeZoneMicrosecondsParameter",
+      "en": {
+        "summary": "Bind exact UTC instant.",
+        "details": "OID1184; same finite signed PG2000 microsecond bounds; no stored timezone/offset or local-calendar conversion."
+      },
+      "zh-CN": {
+        "summary": "绑定精确 UTC 瞬时。",
+        "details": "OID1184；相同 PG2000 有符号微秒有限范围；不存时区/偏移，不转换本地日历。"
+      }
+    },
+    {
+      "id": "wang-pg::function:UuidBytesParameter",
+      "en": {
+        "summary": "Bind exact UUID bytes.",
+        "details": "OID2950; exactly16 bytes, owned snapshot, no generation or UUID version restriction. Null requires BinaryNullParameter."
+      },
+      "zh-CN": {
+        "summary": "绑定精确 UUID 字节。",
+        "details": "OID2950；精确16字节、自有快照，不生成或限制版本；NULL 使用 BinaryNullParameter。"
+      }
+    },
+    {
+      "id": "wang-pg::function:UuidParameter",
+      "en": {
+        "summary": "Bind canonical UUID text.",
+        "details": "Exactly standard 8-4-4-4-12 hexadecimal, case-insensitive, no alternative spellings, normalized result Text lowercase."
+      },
+      "zh-CN": {
+        "summary": "绑定规范 UUID 文本。",
+        "details": "精确标准8-4-4-4-12十六进制、大小写均可，不接受其他拼写，结果 Text 小写。"
+      }
+    },
+    {
+      "id": "wang-pg::function:ExecuteBinary",
+      "en": {
+        "summary": "Execute bounded prepared binary query.",
+        "details": "Explicit OID parameters, actual UTF8 session, column/row/reply caps, one deadline; malformed/unsupported response closes, known SQLSTATE preserves Ready. No hidden retry."
+      },
+      "zh-CN": {
+        "summary": "执行有界强类型二进制预处理查询。",
+        "details": "显式 OID 参数、实际 UTF8 会话、列/行/响应限制、一次截止时间；非法/不支持关闭，已知 SQLSTATE 保留 Ready，不自动重试。"
+      }
+    },
+    {
+      "id": "wang-pg::function:BinaryNullParameter",
+      "en": {
+        "summary": "Declare a typed SQL NULL.",
+        "details": "Requires a supported exact OID; no empty text or binary replacement. Timestamp/timestamptz/UUID null supported."
+      },
+      "zh-CN": {
+        "summary": "声明强类型 SQL NULL。",
+        "details": "必须为受支持的精确 OID，不替代空文本或空字节。支持 timestamp/timestamptz/UUID null。"
+      }
+    }
+  ]
+}

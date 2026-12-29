@@ -163,3 +163,5 @@ integration/RunTemporalSession.sh 仅清理自有容器和编译临时目录。
 （1–64槽，私有代际 token，精确 DISCARD ALL 或硬关闭）。根包运行时
 不变。实际 PG16.16 本机 VM/native 验证通过，无 TLS 池/多线程/远程
 生产结论。
+
+自动生成 [API 参考](docs/Api.md)：编译器签名及明确范围的双语行为说明。
