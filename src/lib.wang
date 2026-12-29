@@ -448,6 +448,25 @@ pub class Session {
     TimeoutMs: int32;
     DeadlineUs: int64;
     Poll: bytes;
+    fn BeginOperation() {
+        self.DeadlineUs = Time.NowUs() + (self.TimeoutMs as int64)*1000;
+    }
+    fn WaitSocket(interest: int32) -> bool {
+        self.Poll[8] = interest;
+        while (Time.NowUs() < self.DeadlineUs) {
+            var remaining = self.DeadlineUs-Time.NowUs();
+            if (remaining <= 0) { return false; }
+            var wait = Math.Imin(1000,(remaining+999)/1000) as int32;
+            var ready = Net.TcpPoll(self.Poll,0,1,wait);
+            if (ready < 0) { return false; }
+            if (ready > 0) {
+                var mask = self.Poll[12];
+                if (mask >= 4 && (mask%(interest*2)) < interest) { return false; }
+                return Time.NowUs() < self.DeadlineUs;
+            }
+        }
+        return false;
+    }
     fn Abort(error: string) {
         if (self.Connected) { Net.Close(self.Socket); }
         self.Connected = false;
@@ -457,7 +476,7 @@ pub class Session {
     fn SetReadyState(state: string) { self.ReadyState = state; }
     fn Close() {
         if (self.Connected) {
-            BeginOperation(self);
+            self.BeginOperation();
             SendSessionHex(self, TerminateMessage());
             Net.Close(self.Socket);
             self.Connected = false;
@@ -478,35 +497,16 @@ fn SocketPoll(socket: int64) -> bytes {
     for i in 0..8 { poll[i] = (id%256) as int32; id = id/256; }
     return poll;
 }
-fn BeginOperation(session: Session) {
-    session.DeadlineUs = Time.NowUs() + (session.TimeoutMs as int64)*1000;
-}
 fn SessionTransportError(session: Session, fallback: string) -> string {
     if (Time.NowUs() >= session.DeadlineUs) { return "timeout"; }
     return fallback;
-}
-fn WaitSocket(session: Session, interest: int32) -> bool {
-    session.Poll[8] = interest;
-    while (Time.NowUs() < session.DeadlineUs) {
-        var remaining = session.DeadlineUs-Time.NowUs();
-        if (remaining <= 0) { return false; }
-        var wait = Math.Imin(1000,(remaining+999)/1000) as int32;
-        var ready = Net.TcpPoll(session.Poll,0,1,wait);
-        if (ready < 0) { return false; }
-        if (ready > 0) {
-            var mask = session.Poll[12];
-            if (mask >= 4 && (mask%(interest*2)) < interest) { return false; }
-            return Time.NowUs() < session.DeadlineUs;
-        }
-    }
-    return false;
 }
 fn SendSessionHex(session: Session, hex: string) -> bool {
     var data = Crypto.HexDecodeBytes(hex);
     var offset: int32 = 0;
     while (offset < data.Len() && Time.NowUs() < session.DeadlineUs) {
         var count = Net.TryTcpSendWindow(session.Socket, data, offset, data.Len()-offset);
-        if (count == -1) { if (!WaitSocket(session,2)) { return false; } continue; }
+        if (count == -1) { if (!session.WaitSocket(2)) { return false; } continue; }
         if (count <= 0) { return false; }
         offset += count as int32;
     }
@@ -517,7 +517,7 @@ fn SessionReadExact(session: Session, count: int32) -> string {
     var offset: int32 = 0;
     while (offset < count && Time.NowUs() < session.DeadlineUs) {
         var got = Net.TryTcpRecvInto(session.Socket, data, offset, count-offset);
-        if (got == -1) { if (!WaitSocket(session,1)) { return ""; } continue; }
+        if (got == -1) { if (!session.WaitSocket(1)) { return ""; } continue; }
         if (got <= 0) { return ""; }
         offset += got as int32;
     }
@@ -565,7 +565,7 @@ fn StartLocal(address: string, user: string, database: string, timeoutMillisecon
         session.Error = "invalid_local_connection_options";
         return session;
     }
-    BeginOperation(session);
+    session.BeginOperation();
     session.Socket = Net.TryTcpOpen(address, timeoutMilliseconds);
     if (session.Socket <= 0) { session.Error = "connect_failed"; return session; }
     session.Connected = true;
@@ -693,7 +693,7 @@ pub fn ExecuteParameterized(session: Session, sql: string, parameters: List<Quer
     if (!session.Connected || session.ReadyState == "") { return SessionFailure("not_connected"); }
     var frames = ExtendedQuery(sql, parameters);
     if (!frames.Ok) { return SessionFailure(frames.Error); }
-    BeginOperation(session);
+    session.BeginOperation();
     if (!SendSessionHex(session, frames.Parse + frames.Bind + frames.Describe + frames.Execute + frames.Sync)) {
         var error = SessionTransportError(session,"query_send_failed");
         AbortSession(session,error); return SessionUnknown(error);

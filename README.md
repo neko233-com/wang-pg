@@ -145,3 +145,5 @@ real duplicate-key known error and failed-transaction recovery, and deliberate
 3-second query interrupted by a 1-second client deadline producing unknown
 outcome/closed connection. Exact owned container and scratch removed.
 No real external database or cross-platform production claim.
+
+Strict ownership follow-up: operation deadline and poll buffer mutation remain inside the Session owner. Strict package and session consumer checks pass; five affected local session VM/native tests each (SCRAM negatives, parameterized query, startup/query deadline) pass. Previous actual PG16 proof remains separately scoped; no new service gate was run for this owner-only change.
