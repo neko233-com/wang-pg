@@ -258,3 +258,25 @@ integration consumers. Compiler SHA-256
 `integration/RunNumericSession.sh` runs both fixtures in one exact disposable
 container and removes only its own container/build scratch. No existing
 database, TLS, remote, Linux/WBC or production platform acceptance claim.
+
+## Owned transport seam for optional TLS adapter (preflight)
+
+The root protocol/session owns one `SessionTransport` interface with exact
+byte-window reads, whole-operation deadline writes and Close. Existing
+`ConnectLocalTrust` and `ConnectLocalScram` still restrict plaintext to local
+numeric loopback and have no TLS import. A trusted optional adapter constructs
+one session only **after** its verified transport upgrade and invokes
+`Session.AuthenticateScram`; startup/user/database and SCRAM are dispatched
+through that owned transport, once, under the original absolute deadline.
+The seam itself is not encryption or a user-facing trust guarantee; do not
+supply an untrusted transport implementation. No automatic downgrade/replay.
+
+Strict root preflight: new synthetic owned transport test (invalid SCRAM
+pre-dispatch, unsupported auth after startup, malformed exact read,
+no duplicate startup), existing five session tests and three binary query
+tests all VM/native passed. Compiler SHA-256
+`79251bf5f36cb1ff54f16182f518d38103c456a23763c7a124bf640db4c7e2b2`
+for new/adjacent binary tests. Existing real PG16 proofs above are from
+earlier source; this transport refactor's new actual database regression and
+optional TLS gate are pending local resource availability. No new live
+TLS or production claim.

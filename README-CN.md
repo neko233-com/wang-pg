@@ -119,3 +119,17 @@ float64、DATE 最小/最大/-1/epoch、NUMERIC(65,38) 原文、小数末尾零�
 新 2 及相邻 3 定向测试严格 VM/native，包和两个消费者 ownership。
 `integration/RunNumericSession.sh` 一次性独立容器运行两个 fixture，
 仅清理自己的容器及构建；无现有数据库、TLS、远程或生产跨平台结论。
+
+## 可选 TLS 的 owned transport seam（预检）
+
+根协议 Session 独立持有 `SessionTransport` 精确读写/截止时间/关闭
+接口；原本机 trust/SCRAM 明文入口仍限 loopback，无 TLS import。
+可信可选适配器必须在已认证 TLS upgrade 后才构造 Session，
+调用 `AuthenticateScram`，startup/user/database/SCRAM 走同一
+owned transport、原截止时间且只发一次。seam 本身不代表加密保证，
+不可提供不可信伪造 transport；不降级/重放。
+
+新增 synthetic transport 用例（非法 SCRAM 未派发、不支持认证、
+错误读窗口、无重复 startup），相邻 5 会话及 3 二进制查询测试
+严格 VM/native 通过。上文真实 PG16 是旧阶段证据，本次实际 DB
+回归与 TLS 验收待本地资源空闲，未宣称新真实 TLS/生产完成。

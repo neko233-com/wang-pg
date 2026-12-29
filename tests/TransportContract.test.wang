@@ -1,0 +1,30 @@
+import "../src/lib.wang" as pg;
+class MockTransport implements pg.SessionTransport {
+    Input:bytes; Offset:int32; Malformed:bool; Log:Channel<int>;
+    fn ReadExact(count:int32,deadline:int64) -> pg.TransportRead {
+        if (self.Malformed) { return new pg.TransportRead { Ok:true, Data:Bytes.New(1) }; }
+        if (count>self.Input.Len()-self.Offset) { return new pg.TransportRead { Ok:false, Data:Bytes.New(0) }; }
+        const got=self.Input.Slice(self.Offset,self.Offset+count); self.Offset+=count;
+        return new pg.TransportRead { Ok:true, Data:got };
+    }
+    fn WriteAll(data:bytes,deadline:int64) -> bool {
+        self.Log.Send(1);
+        return Crypto.HexEncode(data)==pg.StartupMessage("fixture","game");
+    }
+    fn Close() { self.Log.Send(2); }
+}
+@Test
+fn OwnedTransportStartupValidationAndMalformedByteWindow() {
+    for mode in [0,1,2] {
+        const log:Channel<int> = Channel.Create(8);
+        const session=new pg.Session { Transport:new MockTransport { Input:Crypto.HexDecodeBytes("520000000800000003"), Offset:0, Malformed:mode==2, Log:log }, Started:false, Connected:true, Error:"", ReadyState:"", ClientEncoding:"", TimeoutMs:1000, DeadlineUs:Time.NowUs()+1000000 };
+        var nonce="0123456789abcdef0123456789abcdef"; if (mode==0) { nonce="short"; }
+        Assert(!session.AuthenticateScram("fixture","game","synthetic",nonce) && !session.Connected);
+        if (mode==0) { AssertEq(session.Error,"invalid_scram_options"); AssertEq(log.Receive(),2); }
+        else {
+            if (mode==1) { AssertEq(session.Error,"unsupported_or_out_of_order_authentication"); } else { AssertEq(session.Error,"truncated_header"); }
+            AssertEq(log.Receive(),1); AssertEq(log.Receive(),2);
+        }
+        AssertEq(log.Len(),0); Assert(!session.AuthenticateScram("fixture","game","synthetic","0123456789abcdef0123456789abcdef")); AssertEq(log.Len(),0);
+    }
+}

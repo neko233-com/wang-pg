@@ -440,36 +440,69 @@ pub fn ExtendedQuery(sql: string, parameters: List<QueryParameter>) -> ExtendedF
 
 // Development-only, sequential PostgreSQL TCP session. The entrypoint is
 // deliberately restricted to IPv4 loopback trust or SCRAM auth. No TLS.
+pub class TransportRead { Ok:bool; Data:bytes; }
+pub interface SessionTransport {
+    fn ReadExact(count:int32,deadline:int64) -> TransportRead;
+    fn WriteAll(data:bytes,deadline:int64) -> bool;
+    fn Close();
+}
+class PlainSessionTransport implements SessionTransport {
+    Socket:int64; Poll:bytes;
+    fn WaitSocket(interest:int32,deadline:int64) -> bool {
+        self.Poll[8]=interest;
+        while (Time.NowUs()<deadline) {
+            const remaining=deadline-Time.NowUs(); if (remaining<=0) { return false; }
+            const ready=Net.TcpPoll(self.Poll,0,1,Math.Imin(1000,(remaining+999)/1000) as int32);
+            if (ready<0) { return false; }
+            if (ready>0) {
+                const mask=self.Poll[12];
+                if (mask>=4 && (mask%(interest*2))<interest) { return false; }
+                return Time.NowUs()<deadline;
+            }
+        }
+        return false;
+    }
+    fn ReadExact(count:int32,deadline:int64) -> TransportRead {
+        const data=Bytes.New(count); var offset:int32=0;
+        while (offset<count && Time.NowUs()<deadline) {
+            const got=Net.TryTcpRecvInto(self.Socket,data,offset,count-offset);
+            if (got==-1) { if (!self.WaitSocket(1,deadline)) { break; } continue; }
+            if (got<=0) { break; } offset+=got;
+        }
+        return new TransportRead { Ok:offset==count, Data:data };
+    }
+    fn WriteAll(data:bytes,deadline:int64) -> bool {
+        var offset:int32=0;
+        while (offset<data.Len() && Time.NowUs()<deadline) {
+            const count=Net.TryTcpSendWindow(self.Socket,data,offset,data.Len()-offset);
+            if (count==-1) { if (!self.WaitSocket(2,deadline)) { break; } continue; }
+            if (count<=0) { break; } offset+=count;
+        }
+        return offset==data.Len();
+    }
+    fn Close() { if (self.Socket>0) { Net.Close(self.Socket); self.Socket=0; } }
+}
 pub class Session {
-    Socket: int64;
+    Transport:SessionTransport; Started:bool;
     Connected: bool;
     Error: string;
     ReadyState: string;
     ClientEncoding: string;
     TimeoutMs: int32;
     DeadlineUs: int64;
-    Poll: bytes;
     fn BeginOperation() {
         self.DeadlineUs = Time.NowUs() + (self.TimeoutMs as int64)*1000;
     }
-    fn WaitSocket(interest: int32) -> bool {
-        self.Poll[8] = interest;
-        while (Time.NowUs() < self.DeadlineUs) {
-            var remaining = self.DeadlineUs-Time.NowUs();
-            if (remaining <= 0) { return false; }
-            var wait = Math.Imin(1000,(remaining+999)/1000) as int32;
-            var ready = Net.TcpPoll(self.Poll,0,1,wait);
-            if (ready < 0) { return false; }
-            if (ready > 0) {
-                var mask = self.Poll[12];
-                if (mask >= 4 && (mask%(interest*2)) < interest) { return false; }
-                return Time.NowUs() < self.DeadlineUs;
-            }
+    fn SendStartup(user:string,database:string) -> bool {
+        if (!self.Connected || self.Started || !ValidConnectionOptions(user,database,self.TimeoutMs) || Time.NowUs()>=self.DeadlineUs || self.DeadlineUs>Time.NowUs()+(self.TimeoutMs as int64)*1000) {
+            self.Abort("invalid_startup_state"); return false;
         }
-        return false;
+        self.Started=true;
+        if (!SendSessionHex(self,StartupMessage(user,database))) { self.Abort(SessionTransportError(self,"startup_send_failed")); return false; }
+        return true;
     }
     fn Abort(error: string) {
-        if (self.Connected) { Net.Close(self.Socket); }
+        if (self.Connected) { self.Transport.Close(); }
         self.Connected = false;
         self.Error = error;
         self.ReadyState = "";
@@ -487,13 +520,61 @@ pub class Session {
     }
     fn Close() {
         if (self.Connected) {
-            self.BeginOperation();
-            SendSessionHex(self, TerminateMessage());
-            Net.Close(self.Socket);
+            if (self.Started && self.ReadyState!="") { self.BeginOperation(); SendSessionHex(self,TerminateMessage()); }
+            self.Transport.Close();
             self.Connected = false;
             self.ReadyState = "";
         }
     }
+    // Trusted already-connected adapter entry. Secure adapters must verify
+    // TLS before constructing this session; startup/SCRAM are sent only
+    // through its owned transport. Do not call twice or downgrade.
+    pub fn AuthenticateScram(user:string,database:string,password:string,nonce:string) -> bool {
+        if (!ValidScramOptions(user,database,password,nonce,self.TimeoutMs)) { self.Abort("invalid_scram_options"); return false; }
+        if (!self.SendStartup(user,database)) { return false; }
+        var bare = ScramClientFirstBare(user, nonce);
+        var first = "n,,"+bare;
+        var expected = "";
+        var phase: int32 = 0; // SASL -> Continue -> Final -> AuthenticationOk -> Ready
+        var guard: int32 = 0;
+        while (guard < 128) {
+            guard += 1;
+            var frame = SessionReadFrameBounded(self, 8192);
+            if (!frame.Ok) { self.Abort( frame.Error); return false; }
+            if (frame.Kind == "52") {
+                if (frame.Body.Len() < 8) { self.Abort("invalid_authentication_frame"); return false; }
+                var code = ReadBE(frame.Body,0,4);
+                var body = frame.Body.Substr(8,frame.Body.Len()-8);
+                if (phase == 0 && code == 10 && HasScramMechanism(body)) {
+                    var initial = CString("SCRAM-SHA-256")+IntHexBE(first.AsBytes().Len(),4)+Crypto.HexEncode(first);
+                    if (!SendSessionHex(self,Message("70",initial))) { self.Abort(SessionTransportError(self,"authentication_send_failed")); return false; }
+                    phase = 1;
+                } else if (phase == 1 && code == 11) {
+                    var serverFirst = AuthenticationText(body);
+                    var final = ScramClientFinal(bare,serverFirst,password);
+                    if (!final.Ok) { self.Abort(final.Error); return false; }
+                    expected = final.ExpectedServerSignatureB64;
+                    if (!SendSessionHex(self,Message("70",Crypto.HexEncode(final.ClientFinal)))) { self.Abort(SessionTransportError(self,"authentication_send_failed")); return false; }
+                    phase = 2;
+                } else if (phase == 2 && code == 12) {
+                    if (!ScramVerifyServerFinal(AuthenticationText(body),expected)) { self.Abort("server_signature_mismatch"); return false; }
+                    phase = 3;
+                } else if (phase == 3 && code == 0 && body == "") {
+                    phase = 4;
+                } else { self.Abort("unsupported_or_out_of_order_authentication"); return false; }
+            } else if (frame.Kind == "5a") {
+                self.ReadyState = ReadyState(frame.Body);
+                if (phase != 4 || self.ReadyState != "idle") { self.Abort("invalid_startup_ready"); return false; }
+                return true;
+            } else if (frame.Kind == "53" || frame.Kind == "4b" || frame.Kind == "4e") {
+                if (phase != 4) { self.Abort("authentication_required"); return false; }
+                if (frame.Kind=="53") { self.ObserveParameterStatus(frame.Body); }
+            } else { self.Abort("startup_rejected"); return false; }
+        }
+        self.Abort("startup_message_limit");
+        return false;
+    }
+
 }
 class SessionFrame {
     Ok: bool;
@@ -512,28 +593,13 @@ fn SessionTransportError(session: Session, fallback: string) -> string {
     if (Time.NowUs() >= session.DeadlineUs) { return "timeout"; }
     return fallback;
 }
-fn SendSessionHex(session: Session, hex: string) -> bool {
-    var data = Crypto.HexDecodeBytes(hex);
-    var offset: int32 = 0;
-    while (offset < data.Len() && Time.NowUs() < session.DeadlineUs) {
-        var count = Net.TryTcpSendWindow(session.Socket, data, offset, data.Len()-offset);
-        if (count == -1) { if (!session.WaitSocket(2)) { return false; } continue; }
-        if (count <= 0) { return false; }
-        offset += count as int32;
-    }
-    return offset == data.Len();
+fn SendSessionHex(session:Session,hex:string) -> bool {
+    return session.Transport.WriteAll(Crypto.HexDecodeBytes(hex),session.DeadlineUs);
 }
-fn SessionReadExact(session: Session, count: int32) -> string {
-    var data = Bytes.New(count);
-    var offset: int32 = 0;
-    while (offset < count && Time.NowUs() < session.DeadlineUs) {
-        var got = Net.TryTcpRecvInto(session.Socket, data, offset, count-offset);
-        if (got == -1) { if (!session.WaitSocket(1)) { return ""; } continue; }
-        if (got <= 0) { return ""; }
-        offset += got as int32;
-    }
-    if (offset != count) { return ""; }
-    return Crypto.HexEncode(data);
+fn SessionReadExact(session:Session,count:int32) -> string {
+    const result=session.Transport.ReadExact(count,session.DeadlineUs);
+    if (!result.Ok || result.Data.Len()!=count) { return ""; }
+    return Crypto.HexEncode(result.Data);
 }
 fn SessionReadFrameBounded(session: Session, maximum: int32) -> SessionFrame {
     var header = SessionReadExact(session, 5);
@@ -570,24 +636,26 @@ fn ReadyState(body: string) -> string {
     if (body == "45") { return "failed_transaction"; }
     return "";
 }
-fn StartLocal(address: string, user: string, database: string, timeoutMilliseconds: int32) -> Session {
-    var session = new Session { Socket: 0, Connected: false, Error: "", ReadyState: "", ClientEncoding:"", TimeoutMs: timeoutMilliseconds, DeadlineUs: 0, Poll: Bytes.New(0) };
-    if (!ValidLocalAddress(address) || user == "" || database == "" || user.Len() > 1024 || database.Len() > 1024 || user.Contains("\u{0000}") || database.Contains("\u{0000}") || timeoutMilliseconds < 1 || timeoutMilliseconds > 60000) {
-        session.Error = "invalid_local_connection_options";
-        return session;
-    }
-    session.BeginOperation();
-    session.Socket = Net.TryTcpOpen(address, timeoutMilliseconds);
-    if (session.Socket <= 0) { session.Error = "connect_failed"; return session; }
-    session.Connected = true;
-    session.Poll = SocketPoll(session.Socket);
-    Net.TcpSetNonblocking(session.Socket,true);
-    if (!SendSessionHex(session, StartupMessage(user, database))) { AbortSession(session, SessionTransportError(session,"startup_send_failed")); }
-    return session;
+pub fn ValidConnectionOptions(user:string,database:string,timeoutMilliseconds:int32) -> bool {
+    return user!="" && database!="" && user.Len()<=1024 && database.Len()<=1024 && !user.Contains("\u{0000}") && !database.Contains("\u{0000}") && timeoutMilliseconds>=1 && timeoutMilliseconds<=60000;
+}
+pub fn ValidScramOptions(user:string,database:string,password:string,nonce:string,timeoutMilliseconds:int32) -> bool {
+    return ValidConnectionOptions(user,database,timeoutMilliseconds) && PrintableAscii(user,1,1024) && PrintableAscii(password,1,1024) && ValidNonce(nonce,24,128);
+}
+pub fn ClosedSession(error:string,timeoutMilliseconds:int32) -> Session {
+    return new Session { Transport:new PlainSessionTransport { Socket:0, Poll:Bytes.New(0) }, Started:false, Connected:false, Error:error, ReadyState:"", ClientEncoding:"", TimeoutMs:timeoutMilliseconds, DeadlineUs:0 };
+}
+fn StartLocal(address:string,user:string,database:string,timeoutMilliseconds:int32) -> Session {
+    if (!ValidLocalAddress(address) || !ValidConnectionOptions(user,database,timeoutMilliseconds)) { return ClosedSession("invalid_local_connection_options",timeoutMilliseconds); }
+    const deadline=Time.NowUs()+(timeoutMilliseconds as int64)*1000;
+    const socket=Net.TryTcpOpen(address,timeoutMilliseconds);
+    if (socket<=0) { return ClosedSession("connect_failed",timeoutMilliseconds); }
+    Net.TcpSetNonblocking(socket,true);
+    return new Session { Transport:new PlainSessionTransport { Socket:socket, Poll:SocketPoll(socket) }, Started:false, Connected:true, Error:"", ReadyState:"", ClientEncoding:"", TimeoutMs:timeoutMilliseconds, DeadlineUs:deadline };
 }
 pub fn ConnectLocalTrust(address: string, user: string, database: string, timeoutMilliseconds: int32) -> Session {
     var session = StartLocal(address, user, database, timeoutMilliseconds);
-    if (!session.Connected) { return session; }
+    if (!session.Connected || !session.SendStartup(user,database)) { return session; }
     var authenticated = false;
     var guard: int32 = 0;
     while (guard < 128) {
@@ -645,54 +713,13 @@ fn AuthenticationText(hex: string) -> string {
 }
 // Explicit local development SCRAM only. The caller supplies a fresh,
 // cryptographically unpredictable nonce for every connection attempt.
-pub fn ConnectLocalScram(address: string, user: string, database: string, password: string, nonce: string, timeoutMilliseconds: int32) -> Session {
-    if (!PrintableAscii(user, 1, 1024) || !PrintableAscii(password, 1, 1024) || !ValidNonce(nonce, 24, 128)) {
-        return new Session { Socket: 0, Connected: false, Error: "invalid_scram_options", ReadyState: "", ClientEncoding:"", TimeoutMs: timeoutMilliseconds, DeadlineUs: 0, Poll: Bytes.New(0) };
-    }
-    var session = StartLocal(address, user, database, timeoutMilliseconds);
-    if (!session.Connected) { return session; }
-    var bare = ScramClientFirstBare(user, nonce);
-    var first = "n,,"+bare;
-    var expected = "";
-    var phase: int32 = 0; // SASL -> Continue -> Final -> AuthenticationOk -> Ready
-    var guard: int32 = 0;
-    while (guard < 128) {
-        guard += 1;
-        var frame = SessionReadFrameBounded(session, 8192);
-        if (!frame.Ok) { AbortSession(session, frame.Error); return session; }
-        if (frame.Kind == "52") {
-            if (frame.Body.Len() < 8) { AbortSession(session,"invalid_authentication_frame"); return session; }
-            var code = ReadBE(frame.Body,0,4);
-            var body = frame.Body.Substr(8,frame.Body.Len()-8);
-            if (phase == 0 && code == 10 && HasScramMechanism(body)) {
-                var initial = CString("SCRAM-SHA-256")+IntHexBE(first.AsBytes().Len(),4)+Crypto.HexEncode(first);
-                if (!SendSessionHex(session,Message("70",initial))) { AbortSession(session,SessionTransportError(session,"authentication_send_failed")); return session; }
-                phase = 1;
-            } else if (phase == 1 && code == 11) {
-                var serverFirst = AuthenticationText(body);
-                var final = ScramClientFinal(bare,serverFirst,password);
-                if (!final.Ok) { AbortSession(session,final.Error); return session; }
-                expected = final.ExpectedServerSignatureB64;
-                if (!SendSessionHex(session,Message("70",Crypto.HexEncode(final.ClientFinal)))) { AbortSession(session,SessionTransportError(session,"authentication_send_failed")); return session; }
-                phase = 2;
-            } else if (phase == 2 && code == 12) {
-                if (!ScramVerifyServerFinal(AuthenticationText(body),expected)) { AbortSession(session,"server_signature_mismatch"); return session; }
-                phase = 3;
-            } else if (phase == 3 && code == 0 && body == "") {
-                phase = 4;
-            } else { AbortSession(session,"unsupported_or_out_of_order_authentication"); return session; }
-        } else if (frame.Kind == "5a") {
-            session.ReadyState = ReadyState(frame.Body);
-            if (phase != 4 || session.ReadyState != "idle") { AbortSession(session,"invalid_startup_ready"); }
-            return session;
-        } else if (frame.Kind == "53" || frame.Kind == "4b" || frame.Kind == "4e") {
-            if (phase != 4) { AbortSession(session,"authentication_required"); return session; }
-            if (frame.Kind=="53") { session.ObserveParameterStatus(frame.Body); }
-        } else { AbortSession(session,"startup_rejected"); return session; }
-    }
-    AbortSession(session,"startup_message_limit");
+pub fn ConnectLocalScram(address:string,user:string,database:string,password:string,nonce:string,timeoutMilliseconds:int32) -> Session {
+    if (!ValidScramOptions(user,database,password,nonce,timeoutMilliseconds)) { return ClosedSession("invalid_scram_options",timeoutMilliseconds); }
+    const session=StartLocal(address,user,database,timeoutMilliseconds);
+    if (session.Connected) { session.AuthenticateScram(user,database,password,nonce); }
     return session;
 }
+
 pub fn CloseSession(session: Session) {
     session.Close();
 }
