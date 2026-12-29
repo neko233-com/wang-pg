@@ -15,3 +15,18 @@ fn PoolAdmissionNoNetworkAndOpaqueRefusals(){
     const invalid=p.Acquire("short");Assert(!invalid.Ok);AssertEq(invalid.Error,"invalid_nonce");Assert(!p.IsActive(invalid));Assert(!p.Release(invalid).Ok);Assert(!p.Begin(invalid).Ok);Assert(!p.Commit(invalid).Ok);Assert(!p.Rollback(invalid).Ok);Assert(!p.ExecuteBinary(invalid,"SELECT 1",List.New(),1,1,128).Ok);
     AssertEq(p.Stats().Empty,64);p.Close();p.Close();Assert(p.Stats().Closed);AssertEq(p.Acquire("012345678901234567890123").Error,"pool_closed");
 }
+// The trusted bridge is synchronous and must not be called on invalid/full
+// admission. No real session is constructed by this synthetic connector.
+class refusedConnector implements pool.TrustedConnector {
+    Calls:int32;
+    fn Connect(nonce:string,timeoutMs:int32)->pg.Session{self.Calls+=1;return pg.ClosedSession("synthetic_refusal",timeoutMs);}
+}
+@Test
+fn TrustedEngineRefusalNoHiddenRetry(){
+    const id="0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    const engine=pool.NewTrustedPoolEngine(id,2,25,100);
+    const adapter=new refusedConnector{Calls:0};
+    Assert(!engine.AcquireWithConnector("short",adapter).Ok);AssertEq(adapter.Calls,0);
+    const attempt=engine.AcquireWithConnector("012345678901234567890123",adapter);Assert(!attempt.Ok);AssertEq(attempt.Error,"connect_or_auth_failed");AssertEq(adapter.Calls,1);AssertEq(engine.Stats().Empty,2);
+    engine.Close();Assert(!engine.AcquireWithConnector("012345678901234567890123",adapter).Ok);AssertEq(adapter.Calls,1);
+}

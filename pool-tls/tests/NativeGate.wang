@@ -1,0 +1,69 @@
+// Synthetic disposable PostgreSQL TLS1.3 mandatory SCRAM only.
+import pg;
+import pool;
+import pool_tls;
+fn Exact(socket:int64,count:int32) -> bytes {
+    const data=Bytes.New(count); var used:int32=0;
+    while (used<count) { const n=Net.TryTcpRecvInto(socket,data,used,count-used); if (n<=0) { break; } used+=n; }
+    return data.Slice(0,used);
+}
+fn RefusePeer(address:Channel<string>,done:Channel<int>,mode:int32) {
+    const listener=Net.TcpListen("127.0.0.1:0"); Net.TcpSetNonblocking(listener,true); address.Send(Net.LocalAddr(listener));
+    const deadline=Time.NowUs()+2000000; var socket=Net.TcpAccept(listener);
+    while (socket==-1 && Time.NowUs()<deadline) { Time.SleepMs(1); socket=Net.TcpAccept(listener); }
+    if (socket<=0) { Net.Close(listener); done.Send(0); return; }
+    Net.TcpSetNonblocking(socket,false); Net.SetTimeout(socket,1000);
+    if (Crypto.HexEncode(Exact(socket,8))!="0000000804d2162f") { Net.Close(socket); Net.Close(listener); done.Send(0); return; }
+    if (mode==0) { Net.TcpSend(socket,"N"); } else { Net.TcpSend(socket,"X"); }
+    const extra=Exact(socket,1); Net.Close(socket); Net.Close(listener);
+    if (extra.Len()==0) { done.Send(1); } else { done.Send(0); }
+}
+fn query(p:pool.Pool,lease:pool.Lease,sql:string)->pg.BinaryTable{return p.ExecuteBinary(lease,sql,List.New(),4,2,65536);}
+fn pid(p:pool.Pool,lease:pool.Lease)->int64{const result=query(p,lease,"SELECT pg_backend_pid()");Assert(result.Ok&&result.Rows.Len()==1);return result.Rows.Get(0).Get(0).Integer;}
+fn main(){
+    const args=Os.Args();AssertEq(args.Len(),19);
+    const address=args[0];const secret=args[1];const lane="tls";
+    const ca=Sys.FsReadByteBuf(args[2]);const badCa=Sys.FsReadByteBuf(args[13]);
+    for mode in [0,1] {
+        const addr:Channel<string> = Channel.Create(1); const done:Channel<int> = Channel.Create(1);
+        wang func RefusePeer(addr,done,mode);
+        const refused=pool_tls.NewTlsScramPool(addr.Receive(),"localhost",ca,"synthetic_user","synthetic_db","synthetic_password",args[14],1,1000,10);
+        Assert(!refused.Acquire(args[18]).Ok);AssertEq(refused.Stats().Empty,1);refused.Close();AssertEq(done.Receive(),1);
+    }
+    const badName=pool_tls.NewTlsScramPool(address,"wrong.invalid",ca,"postgres","wang",secret,args[14],1,1500,10);
+    Assert(!badName.Acquire(args[15]).Ok);AssertEq(badName.Stats().Empty,1);badName.Close();
+    const untrusted=pool_tls.NewTlsScramPool(address,"localhost",badCa,"postgres","wang",secret,args[14],1,1500,10);
+    Assert(!untrusted.Acquire(args[16]).Ok);AssertEq(untrusted.Stats().Empty,1);untrusted.Close();
+    const denied=pool_tls.NewTlsScramPool(address,"localhost",ca,"postgres","wang","wrong-private-password",args[14],1,1500,10);
+    Assert(!denied.Acquire(args[17]).Ok);AssertEq(denied.Stats().Empty,1);denied.Close();
+    const badOptions=pool_tls.NewTlsScramPool("localhost:5432","localhost",ca,"postgres","wang",secret,args[14],1,1500,10);
+    Assert(badOptions.Stats().Closed);Assert(!badOptions.Acquire(args[18]).Ok);
+    var mutableCa=ca.Slice(0,ca.Len());
+    const p=pool_tls.NewTlsScramPool(address,"localhost",mutableCa,"postgres","wang",secret,args[3],2,2000,60000);
+    const other=pool_tls.NewTlsScramPool(address,"localhost",ca,"postgres","wang",secret,args[4],1,2000,30);
+    for i in 0..mutableCa.Len(){mutableCa[i]=0;} // constructor owns independent DER snapshot
+    Assert(!p.Stats().Closed);AssertEq(p.Stats().Empty,2);
+    const a=p.Acquire(args[5]);const b=p.Acquire(args[6]);Assert(a.Ok&&b.Ok);AssertEq(p.Stats().Leased,2);
+    const secure=query(p,a,"SELECT ssl AND version='TLSv1.3' FROM pg_stat_ssl WHERE pid=pg_backend_pid()");Assert(secure.Ok&&secure.Rows.Get(0).Get(0).Boolean);
+    const pa=pid(p,a);const pb=pid(p,b);Assert(pa>0&&pb>0&&pa!=pb);
+    const full=p.Acquire(args[7]);Assert(!full.Ok);AssertEq(full.Error,"pool_full");
+    const foreign=other.Acquire(args[8]);Assert(foreign.Ok);Assert(!other.IsActive(a)&&!p.IsActive(foreign));Assert(!p.Release(foreign).Ok&&!other.Release(a).Ok);
+    AssertEq(other.Stats().Leased,1);Assert(other.Release(foreign).Reused);Time.SleepMs(70);AssertEq(other.Sweep(),1);AssertEq(other.Stats().Empty,1);
+    const renewed=other.Acquire(args[9]);Assert(renewed.Ok);Assert(!other.IsActive(foreign));other.Close();Assert(!other.IsActive(renewed));
+    Assert(query(p,a,"CREATE TEMP TABLE dirty_pool_temp (id INT)").Ok);Assert(query(p,a,"SET application_name='dirty-pool'").Ok);
+    const released=p.Release(a);if(!released.Reused){Io.Println(released.Reason);}Assert(released.Ok&&released.Reused);AssertEq(p.Stats().Idle,1);Assert(!p.Release(a).Ok);
+    const a2=p.Acquire(args[10]);Assert(a2.Ok);Assert(!p.IsActive(a));Assert(!query(p,a,"SELECT 1").Ok);AssertEq(pid(p,a2),pa);AssertEq(pid(p,b),pb);
+    const clean=query(p,a2,"SELECT to_regclass('pg_temp.dirty_pool_temp') IS NULL,current_setting('application_name') <> 'dirty-pool'");Assert(clean.Ok&&clean.Rows.Get(0).Get(0).Boolean&&clean.Rows.Get(0).Get(1).Boolean);
+    Assert(query(p,b,"CREATE TABLE IF NOT EXISTS pool_fixture (lane TEXT PRIMARY KEY)").Ok);
+    Assert(p.Begin(a2).Ok);const values:List<pg.BinaryParameter> = List.New();values.Push(pg.BinaryTextParameter(lane));
+    Assert(p.ExecuteBinary(a2,"INSERT INTO pool_fixture VALUES($1)",values,1,1,16384).Ok);
+    const dropped=p.Release(a2);Assert(dropped.Ok&&!dropped.Reused);AssertEq(dropped.Reason,"discarded");AssertEq(p.Stats().Empty,1);
+    const noRow=query(p,b,"SELECT COUNT(*) FROM pool_fixture");Assert(noRow.Ok);AssertEq(noRow.Rows.Get(0).Get(0).Integer,0);
+    const a3=p.Acquire(args[11]);Assert(a3.Ok);const pa3=pid(p,a3);Assert(pa3!=pa);
+    const unknown=query(p,a3,"SELECT 'infinity'::timestamp");Assert(!unknown.Ok&&unknown.UnknownOutcome);Assert(!query(p,a3,"SELECT 1").Ok);
+    Assert(p.Release(a3).Ok);Assert(!p.IsActive(a3));
+    const a4=p.Acquire(args[12]);Assert(a4.Ok&&pid(p,a4)!=pa3);
+    Assert(p.Begin(a4).Ok);Assert(p.ExecuteBinary(a4,"INSERT INTO pool_fixture VALUES($1)",values,1,1,16384).Ok);Assert(p.Commit(a4).Ok);Assert(p.Release(a4).Reused);
+    AssertEq(p.Stats().Idle,1);AssertEq(p.Stats().Leased,1);p.Close();Assert(p.Stats().Closed);AssertEq(p.Stats().Empty,2);Assert(!p.IsActive(b)&&!p.Release(b).Ok);Assert(!query(p,b,"SELECT 1").Ok);
+    Io.Println("PG pool actual bounded lease/reset/rollback/unknown/idle/cross-owner PASS "+lane);
+}

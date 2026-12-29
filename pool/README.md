@@ -87,3 +87,14 @@ list1 and VM/native1/1, lock unchanged. Run
 This is separate from the actual disposable database fixture.
 
 Current verified desktop Wang provides Crypto.SecureRandomBytes. Explicitly generate independent32-byte identity and24-byte fresh nonce Results, check success before Crypto.HexEncode. Entropy failure aborts admission; no hidden RNG, fallback or retry.
+
+Shared trusted adapter seam: `NewTrustedPoolEngine` returns a
+`TrustedPoolEngine` with `AcquireWithConnector(nonce,connector)`. Connector
+is borrowed only synchronously, not stored; its trusted implementation must
+return a fresh, authenticated, unaliased Session and keep the same endpoint,
+credentials and trust policy for the engine lifetime. This is an explicit
+trusted application integration boundary, not a DB security sandbox. Local
+and optional [verified TLS](../pool-tls/README.md) wrappers keep private
+configuration and expose only `Pool`; neither casts to TrustedPoolEngine.
+Exact existing local live regression VM/native passes after extraction,
+synthetic admission now 2/2 plus generation1/1 each, no-hidden retry tested.

@@ -169,3 +169,5 @@ integration/RunTemporalSession.sh 仅清理自有容器和编译临时目录。
 ## 显式操作系统安全随机数
 
 当前已验证桌面 Wang：SCRAM nonce 显式调用 Crypto.SecureRandomBytes(24)，检查 Result 后 Crypto.HexEncode 得48位 ASCII hex；池身份另独立32字节/64位小写 hex。熵失败不连接；不重试、不记录、不使用旧 Random/Uuid。
+
+可选 [TLS 连接池](pool-tls/README-CN.md) 与本地 pool 共用单所有者租约引擎；实际独立 TLS-only PG16.16 Linux x64 native 验证，根库无 TLS 依赖。

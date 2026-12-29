@@ -327,3 +327,5 @@ Generated [API reference](docs/Api.md): checked signatures and explicitly scoped
 ## Explicit OS entropy
 
 For current verified desktop Wang, generate the SCRAM nonce from an explicit fresh `Crypto.SecureRandomBytes(24)` Result, then `Crypto.HexEncode` on successful bytes (48 ASCII hex chars). The pool identity independently uses 32 fresh bytes/64 lowercase hex. Stop on entropy error before connecting; no automatic retry, no log or legacy Random/Uuid. See [core entropy contract](https://github.com/neko233-com/wang-mig/blob/777b493dca33bd14e4bc3f81f96747f24d2e8d26/docs/secure-random.md).
+
+Optional verified native TLS PostgreSQL pool: [pool-tls](pool-tls/README.md), shared checked single-owner lease engine with [pool](pool/README.md), actual disposable TLS-only PG16.16 native Linux x64 gate. Root stays TLS-free.
