@@ -171,3 +171,5 @@ integration/RunTemporalSession.sh 仅清理自有容器和编译临时目录。
 当前已验证桌面 Wang：SCRAM nonce 显式调用 Crypto.SecureRandomBytes(24)，检查 Result 后 Crypto.HexEncode 得48位 ASCII hex；池身份另独立32字节/64位小写 hex。熵失败不连接；不重试、不记录、不使用旧 Random/Uuid。
 
 可选 [TLS 连接池](pool-tls/README-CN.md) 与本地 pool 共用单所有者租约引擎；实际独立 TLS-only PG16.16 Linux x64 native 验证，根库无 TLS 依赖。
+
+当前可选 [TLS 池](pool-tls/README.md) 官方内置提供器显式 CWANG=0 实际通过，四行同版本锁不变，Linux amd64 目标 guest 和 ARM64 PostgreSQL16.16 隔离实例，TLS1.3、错误信任/密码、SSLRequest 拒绝、双槽复位/回滚/未知关闭、独立单行/零残留。无外部 TLS archive 或用户 C 工具链，直接 TLS 独立用例本次不重复。
