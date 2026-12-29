@@ -45,7 +45,7 @@ cd "$scratch/app"
 "$scratch/wang" get . --install pool_tls --commit "$pin" --reachable
 python3 -B -c 'import sys,tomllib; d=tomllib.load(open("wang.lock","rb")); rows={r["name"]:r for r in d["packages"]}; assert d["version"]==3 and set(rows)=={"pg","pg_tls","pool","pool_tls"} and rows["pg_tls"]["subdir"]=="tls" and rows["pool"]["subdir"]=="pool" and rows["pool_tls"]["subdir"]=="pool-tls" and all(r["commit"]==sys.argv[1] and r["git"]=="https://github.com/neko233-com/wang-pg" for r in rows.values()); print("exact cold same-snapshot pg+pool+tls+pool-tls v3 lock",sys.argv[1])' "$pin"
 lock_before=$(shasum -a256 wang.lock | cut -d' ' -f1)
-mkdir "$scratch/no-git"; printf '#!/bin/sh\nexit 97\n' > "$scratch/no-git/git"; chmod +x "$scratch/no-git/git"; export PATH="$scratch/no-git:$PATH"
+export GIT_ALLOW_PROTOCOL=none # permit local immutable cache verification, reject network Git
 "$scratch/wang" check --ownership
 fi
 if [[ -z "${WANG_TLS_STATIC_ARCHIVE:-}" ]]; then
@@ -63,6 +63,7 @@ else
 fi
 file "$scratch/run/wang-pg-pool-tls-gate"
 shasum -a 256 "$scratch/wang" "$WANG_TLS_STATIC_ARCHIVE" "$scratch/run/wang-pg-pool-tls-gate"
+if [[ "${WANG_GATE_COMPILE_ONLY:-0}" == 1 ]];then echo "Cold/source strict and native link only; no database started";exit 0;fi
 cd "$scratch"
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 -sha256 -subj '/CN=Ephemeral PostgreSQL TLS Gate CA' -addext 'basicConstraints=critical,CA:TRUE' -addext 'keyUsage=critical,keyCertSign,cRLSign' -keyout ca.key -out dbcert/ca.pem >/dev/null 2>&1
 openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj '/CN=localhost' -keyout dbcert/server.key -out server.csr >/dev/null 2>&1

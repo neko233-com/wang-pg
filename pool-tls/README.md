@@ -70,3 +70,12 @@ Run `WANG_GATE_COMPILER=wang WANG_TLS_STATIC_ARCHIVE=<verified archive> bash
 scripts/RunNativeGate.sh local` from this child for isolated local source,
 or replace `local` with exact reviewed public commit for cold acquisition.
 Never run against an existing database.
+
+Exact public source `ba26c5c73d012407d95d88689b22c99431dbe0b2`, fresh isolated
+four-row immutable v3 graph (pg, pool, pg_tls, pool_tls), same origin and
+commit. With `GIT_ALLOW_PROTOCOL=none` after acquisition, strict8/258/41 and
+native static link pass; lock `6cfd4f1e4f63bc8bf4565fdb8707eed3b3e1b4e7e407e9b37bea78419338997c`
+unchanged; linked ELF SHA256 `d4cd59e525cc0f7be8541f0f7e95f3fe85188b9e1348a13df1915ebb225678ea`.
+Set `WANG_GATE_COMPILE_ONLY=1` to stop after this gate without starting a DB.
+The cold link-only receipt is separate from actual local-source Linux
+execution and unchanged source; no repeated database workload.
