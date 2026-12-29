@@ -41,3 +41,6 @@ Wang 1.0.9（macOS arm64）：本机 VM/Native 定向测试各 11/11；
 NULL、回滚、提交、事务失败后的恢复。仅使用会话临时表。
 复现需专用一次性 trust 数据库，生成 ignored `integration/SessionFixturePort.wang`
 指定分配的端口，命令见英文 README；完成后删除该文件并停止容器。
+
+
+2026-12-29：旧声明迁移到 `const`；当前 Mac arm64 编译器严格 VM/native 各 11/11。未重新验证真实服务。

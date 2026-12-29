@@ -65,3 +65,8 @@ Mac arm64, Wang 1.0.9:
   Verified actual Unicode text, SQL-injection-shaped parameter as data,
   NULL, rollback, committed insert, and recovery from failed transaction.
   No persistent table is created; tests use a session-local temporary table.
+
+
+2026-12-29: canonical Wang `const` declaration migration. Current Mac arm64
+compiler passed strict VM/native targeted suites 11/11 each. Earlier live
+service receipts are unchanged; this is not a new live-service or TLS claim.
