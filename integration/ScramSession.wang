@@ -1,0 +1,32 @@
+// Disposable localhost PostgreSQL fixture only. Supply fresh synthetic
+// credentials and separately generated unpredictable nonces; do not log them.
+import "../src/lib.wang" as pg;
+
+fn main() {
+    var args = Os.Args();
+    AssertEq(args.Len(),4);
+    var address = "127.0.0.1:"+args.Get(0);
+    var password = args.Get(1);
+    var trust = pg.ConnectLocalTrust(address,"postgres","wang",3000);
+    Assert(!trust.Connected); // fixture really requires authentication
+    var wrong = pg.ConnectLocalScram(address,"postgres","wang",password+"wrong",args.Get(2),3000);
+    Assert(!wrong.Connected);
+    var session = pg.ConnectLocalScram(address,"postgres","wang",password,args.Get(3),3000);
+    if (!session.Connected) { Panic("SCRAM connection failed: "+session.Error); }
+    AssertEq(session.ReadyState,"idle");
+    Assert(pg.ExecuteParameterized(session,"CREATE TEMP TABLE wang_scram_fixture(id INT PRIMARY KEY, name TEXT)",List.New()).Ok);
+    Assert(pg.BeginTransaction(session).Ok);
+    var text = "王'; DROP TABLE wang_scram_fixture;--";
+    Assert(pg.ExecuteParameterized(session,"INSERT INTO wang_scram_fixture VALUES($1,$2)",[pg.TextParameter("1"),pg.TextParameter(text)]).Ok);
+    Assert(pg.RollbackTransaction(session).Ok);
+    var empty = pg.ExecuteParameterized(session,"SELECT count(*) FROM wang_scram_fixture",List.New());
+    Assert(empty.Ok); AssertEq(empty.Rows.Get(0).Get(0),"0");
+    Assert(pg.BeginTransaction(session).Ok);
+    Assert(pg.ExecuteParameterized(session,"INSERT INTO wang_scram_fixture VALUES($1,$2)",[pg.TextParameter("1"),pg.TextParameter(text)]).Ok);
+    Assert(pg.CommitTransaction(session).Ok);
+    var data = pg.ExecuteParameterized(session,"SELECT name FROM wang_scram_fixture WHERE id=$1",[pg.TextParameter("1")]);
+    Assert(data.Ok); AssertEq(data.Rows.Get(0).Get(0),text);
+    pg.CloseSession(session);
+    Assert(!session.Connected);
+    Io.Println("real PostgreSQL SCRAM login, rejection and bound transactions passed");
+}

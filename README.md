@@ -83,4 +83,34 @@ codec must supply a cryptographically unpredictable non-reused nonce.
 
 Current Mac arm64 compiler: strict VM/native 12/12 each, including the
 RFC 7677 golden vector and malformed/duplicate/nonce/iteration rejection.
-This stage does not add a live SCRAM login or TLS.
+This codec stage is followed by the live localhost SCRAM gate below; no TLS.
+
+## Local SCRAM startup (2026-12-29)
+
+`ConnectLocalScram(address, user, database, password, nonce, timeoutMilliseconds)`
+accepts only literal 127.0.0.1:port and the non-channel-binding SCRAM-SHA-256
+mechanism. User/password are printable ASCII, password at most 1,024 bytes;
+the caller must provide a fresh cryptographically unpredictable 24–128 byte
+printable nonce (no spaces or commas) for **each** login attempt. Nonce input
+validation is not random generation or proof of entropy. Never log credentials,
+challenge/proof/verifier values. Non-ASCII SASLprep is unsupported.
+
+Startup accepts only SASL, SASLContinue, SASLFinal with verified server
+signature, AuthenticationOk, then idle ReadyForQuery in that order. It rejects
+a trust/cleartext/MD5 downgrade, PLUS-only offer, invalid challenge, and bad
+server proof rather than treating connection setup as success. Startup/query
+wire writes and reads use recoverable TCP byte windows. Startup frames are
+bounded at 8 KiB, and connect is bounded. Per-socket I/O timeout and bounded
+PBKDF2 work are not an absolute total-operation deadline, and OS ownership or
+setup failures may still trap. No automatic query retry.
+
+Current Mac arm64 compiler: strict VM/native 14/14 each. Local TCP fake peer
+verified downgrade rejection, unsupported mechanism, nonce failure before proof,
+and invalid server signature. The standalone `integration/ScramSession.wang`
+passed VM and native AOT against fresh cached PostgreSQL **16.16 Alpine**
+(256 MiB, one CPU, 128 MiB tmpfs, dynamic loopback port). The mapped TCP path
+required SCRAM: trust API and wrong password both rejected, correct synthetic
+credentials and independently generated nonces passed, SQL-injection-shaped
+Unicode bound data, transaction rollback and commit checked. Container and
+owned scratch removed. This is not remote production login, TLS, channel
+binding, SASLprep, pooling or Linux native execution.

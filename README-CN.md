@@ -47,3 +47,6 @@ NULL、回滚、提交、事务失败后的恢复。仅使用会话临时表。
 
 
 2026-12-29：SCRAM codec 校验 nonce 扩展、重复字段和限定 PBKDF2 迭代次数；仅可打印 ASCII 密码，不支持 SASLprep；当前 Mac arm64 严格 VM/native 各 12/12。尚未包含真实 SCRAM 登录。
+
+
+2026-12-29：ConnectLocalScram 仅支持 127.0.0.1 TCP 和 SCRAM-SHA-256，调用方提供每次独立且不可预测的 nonce；必须校验服务端签名，拒绝降级和错误密码。Mac arm64 严格 VM/native 各 14/14；隔离 PostgreSQL 16.16 Alpine 真实 VM/AOT 登录、错误密码、绑定参数、事务回滚和提交均通过。不代表远程生产认证、TLS、SASLprep 或其他平台验证。

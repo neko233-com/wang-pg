@@ -83,3 +83,66 @@ fn LocalTrustRejectsAuthenticationAndRemoteAddress() {
     AssertEq(capture.Receive(), pg.StartupMessage("test", "game"));
     AssertEq(done.Receive(), 1);
 }
+
+fn AuthFixtureFrame(codeHex: string, bodyHex: string) -> string {
+    var n = 8 + bodyHex.Len()/2;
+    var digits = "0123456789abcdef";
+    return "52000000"+digits.Substr((n/16) as int32,1)+digits.Substr((n%16) as int32,1)+codeHex+bodyHex;
+}
+
+fn ScramFixture(address: Channel<string>, done: Channel<int>, mode: int32) {
+    var listener = Net.TcpListen("127.0.0.1:0");
+    address.Send(Net.LocalAddr(listener));
+    var peer = Net.TcpAccept(listener);
+    Net.SetTimeout(peer, 2000);
+    ReadExact(peer, pg.StartupMessage("test", "game").Len()/2);
+    if (mode == 0) {
+        // Direct AuthenticationOk must never downgrade a requested SCRAM login.
+        Net.TcpSendHex(peer, "520000000800000000");
+        AssertEq(ReadClientFrame(peer).Len(), 0);
+    } else if (mode == 1) {
+        Net.TcpSendHex(peer, AuthFixtureFrame("0000000a",Crypto.HexEncode("SCRAM-SHA-256-PLUS")+"0000"));
+        AssertEq(ReadClientFrame(peer).Len(), 0);
+    } else {
+        Net.TcpSendHex(peer, AuthFixtureFrame("0000000a",Crypto.HexEncode("SCRAM-SHA-256")+"0000"));
+        var initial = ReadClientFrame(peer);
+        Assert(initial.Len() > 0);
+        if (mode == 2) {
+            var invalid = "r=wrong-server-nonce-0123456789,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096";
+            Net.TcpSendHex(peer, AuthFixtureFrame("0000000b",Crypto.HexEncode(invalid)));
+            AssertEq(ReadClientFrame(peer).Len(), 0); // no proof after invalid nonce
+        } else {
+            var challenge = "r=1234567890abcdefghijklmnSERVER,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096";
+            Net.TcpSendHex(peer, AuthFixtureFrame("0000000b",Crypto.HexEncode(challenge)));
+            var proof = ReadClientFrame(peer);
+            Assert(proof.Len() > 0); // never log the proof
+            Net.TcpSendHex(peer, AuthFixtureFrame("0000000c",Crypto.HexEncode("v=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")));
+            AssertEq(ReadClientFrame(peer).Len(), 0);
+        }
+    }
+    Net.Close(peer); Net.Close(listener); done.Send(1);
+}
+
+@Test
+fn LocalScramRejectsDowngradeAndInvalidProof() {
+    // Synthetic deterministic nonce for protocol-negative fixtures only.
+    var nonce = "1234567890abcdefghijklmn";
+    for mode in 0..4 {
+        var address: Channel<string> = Channel.Create(1);
+        var done: Channel<int> = Channel.Create(1);
+        wang func ScramFixture(address,done,mode);
+        var session = pg.ConnectLocalScram(address.Receive(),"test","game","synthetic-fixture-password",nonce,2000);
+        Assert(!session.Connected);
+        if (mode == 0 || mode == 1) { AssertEq(session.Error,"unsupported_or_out_of_order_authentication"); }
+        else if (mode == 2) { AssertEq(session.Error,"invalid_server_nonce"); }
+        else { AssertEq(session.Error,"server_signature_mismatch"); }
+        AssertEq(done.Receive(),1);
+    }
+}
+
+@Test
+fn LocalScramValidatesOptionsBeforeConnecting() {
+    AssertEq(pg.ConnectLocalScram("127.0.0.1:1","test","game","pw","short",100).Error,"invalid_scram_options");
+    AssertEq(pg.ConnectLocalScram("example.com:5432","test","game","pw","1234567890abcdefghijklmn",100).Error,"invalid_local_connection_options");
+    AssertEq(pg.ConnectLocalScram("127.0.0.1:1","test","game","茶","1234567890abcdefghijklmn",100).Error,"invalid_scram_options");
+}
