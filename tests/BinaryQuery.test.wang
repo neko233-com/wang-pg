@@ -19,7 +19,7 @@ fn ExplicitBinaryOidBindAndExactTypedRows() {
     Assert(query.Bind.EndsWith("00000001000100070000000280000000000480000000000000088000000000000000000000010100000003e88cb60000000200ffffffffff00010001"));
     Assert(!pg.ExtendedBinaryQuery("SELECT $1",[pg.Int16Parameter(32768)]).Ok);
     Assert(!pg.ExtendedBinaryQuery("SELECT $1",[pg.Int32Parameter(2147483648)]).Ok);
-    Assert(!pg.ExtendedBinaryQuery("SELECT $1",[pg.BinaryNullParameter(2950)]).Ok);
+    Assert(!pg.ExtendedBinaryQuery("SELECT $1",[pg.BinaryNullParameter(1007)]).Ok);
     const metadata="0008"+Column("a",21,2,1)+Column("b",23,4,1)+Column("c",20,8,1)+Column("flag",16,1,1)+Column("s",25,-1,1)+Column("raw",17,-1,1)+Column("empty",1043,-1,1)+Column("null",25,-1,1);
     const description=pg.DecodeBinaryDescription(Crypto.HexDecodeBytes(metadata),8);
     Assert(description.Ok); AssertEq(description.Columns.Len(),8);

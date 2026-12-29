@@ -169,7 +169,7 @@ attribute, width, name), `BinaryCell.Kind` and typed `Integer/Boolean/Text/Data`
 fields; null, empty text and empty bytea differ. Pure
 `DecodeBinaryDescription(bytes,maxColumns)` and
 `DecodeBinaryRow(bytes,columns)` reject malformed/unsupported metadata, row
-length or format. The original binary lane lacked decimal/float/date; the extension below adds these exact types. Timestamp/time/UUID/arrays/unknown OIDs are not silently converted. No statement cache, cursor, COPY or multiple results.
+length or format. The original binary lane lacked decimal/float/date; the extension below adds these exact types. Timestamp and UUID are added in the later temporal extension; time/arrays/unknown OIDs are not silently converted. No statement cache, cursor, COPY or multiple results.
 
 Caller bounds 1–128 columns, 1–4096 rows and 128 B–2 MiB total reply bytes
 (including ignored notices and status messages) plus 4096 frame cap and one
@@ -240,7 +240,7 @@ server target typmod/SQL operations may independently round. Reference:
 These are additive to existing typed OID/NULL/bytea/int/bool/text APIs with
 the same caller row/column/total-byte/deadline bounds, exact query state
 sequence, known server SQLSTATE vs unknown post-dispatch close/no replay.
-Unsupported timestamp/time/UUID/other OIDs and nonfinite/oversized/malformed
+At that numeric-only stage, unsupported timestamp/time/UUID/other OIDs and nonfinite/oversized/malformed
 typed result fail explicitly with no partial values.
 
 Actual cached disposable PostgreSQL 16.16 ARM64 Kiri (one CPU/256 MiB,
@@ -282,3 +282,36 @@ optional TLS gate are pending local resource availability. No new live
 TLS or production claim.
 
 Optional same-repo `tls` child now provides the mandatory exact PostgreSQL SSLRequest S-only, verified CA/name TLS1.3 then root SCRAM/typed operations. Actual disposable TLS-only PG16.16 local native Linux x64 typed commit and negative trust/auth/no-startup proof passed; exact cold public package gate passed. Root remains TLS-free. See tls/README.md.
+
+## Exact finite timestamp and UUID binary values
+
+`TimestampMicrosecondsParameter` (OID1114) binds a naive timestamp and
+`TimestampWithTimeZoneMicrosecondsParameter` (OID1184) binds a UTC instant;
+both carry signed int64 microseconds since PostgreSQL epoch 2000-01-01,
+not Unix seconds. The finite PostgreSQL16 interval is
+[-211813488000000000, 9223371331200000000); endpoints and sentinels are
+checked before dispatch and on decode. Result Kind respectively
+`timestamp_without_time_zone` and `timestamp_with_time_zone` exposes
+`TimestampMicrosecondsSince2000`. No local timezone conversion, offset
+storage, calendar-string parsing or infinity coercion.
+`UuidParameter` (OID2950) accepts exactly canonical 8-4-4-4-12 hex text
+(case-insensitive); `UuidBytesParameter` requires exactly 16 raw bytes,
+snapshotted. UUID cells carry exact bytes and normalized lowercase Text;
+no generation or version restrictions. Typed null remains separate for
+all three OIDs; TIME, arrays and other unsupported types still reject.
+[PostgreSQL16 timestamp bounds](https://github.com/postgres/postgres/blob/REL_16_STABLE/src/include/datatype/timestamp.h).
+
+Actual cached disposable PG16.16 ARM64 Kiri (1CPU/256MiB, synthetic
+loopback SCRAM) with Mac VM/native passed exact finite endpoints, value
+9007199254740993, pre-epoch -1, both timestamp kinds, all-FF UUID,
+three typed nulls, typed insert/return/commit, session timezone change,
+pre-dispatch invalid argument/known UUID SQLSTATE and four actual server
+infinities with unknown outcome/closed socket/no partial rows. Independent
+psql verified timestamp, UTC timestamp, UUID and NULL in both committed
+rows. Run `integration/RunTemporalSession.sh` using an exact compiler;
+owned container and build scratch removed. Compiler SHA256
+`b0f1664c7dc80e63d75d9bc056843f7ec85a7c25c75868f59c0381fcb2a8baed`.
+Focused temporal2 and numeric2 tests VM/native, adjacent binary query3
+VM/native; strict package and actual consumer. This is root plaintext
+loopback scope; the earlier optional TLS gate has not been rerun for these
+new types. No external/production server or whole-platform claim.

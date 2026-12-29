@@ -803,7 +803,8 @@ fn BinaryOidWidth(oid:int32) -> int32 {
     if (oid==16) { return 1; }
     if (oid==21) { return 2; }
     if (oid==23 || oid==700 || oid==1082) { return 4; }
-    if (oid==20 || oid==701) { return 8; }
+    if (oid==20 || oid==701 || oid==1114 || oid==1184) { return 8; }
+    if (oid==2950) { return 16; }
     if (oid==17 || oid==25 || oid==1043 || oid==1042 || oid==1700) { return -1; }
     return 0;
 }
@@ -874,6 +875,35 @@ fn ValidDateDays(days:int64) -> bool { return days>= -2451545 && days<2145031949
 pub fn DateDaysParameter(daysSince2000:int64) -> BinaryParameter {
     if (!ValidDateDays(daysSince2000)) { return BinaryParameterFailure(); }
     return new BinaryParameter { Oid:1082, Data:Crypto.HexDecodeBytes(SignedHexBE(daysSince2000,4)), IsNull:false, Valid:true };
+}
+// PostgreSQL16 finite timestamp and timestamptz range: signed microseconds
+// from 2000-01-01, lower inclusive, upper exclusive. No infinity sentinel.
+fn ValidTimestampMicroseconds(value:int64)->bool{return value>= -211813488000000000&&value<9223371331200000000;}
+// @api Bind a naive TIMESTAMP without timezone as exact signed microseconds since 2000-01-01. | 将无时区 TIMESTAMP 作为从 2000-01-01 起精确有符号微秒绑定。
+pub fn TimestampMicrosecondsParameter(microsecondsSince2000:int64)->BinaryParameter{
+    if(!ValidTimestampMicroseconds(microsecondsSince2000)){return BinaryParameterFailure();}
+    return new BinaryParameter{Oid:1114,Data:Crypto.HexDecodeBytes(SignedHexBE(microsecondsSince2000,8)),IsNull:false,Valid:true};
+}
+// @api Bind TIMESTAMP WITH TIME ZONE as exact UTC instant microseconds since 2000-01-01 UTC. | 将带时区 TIMESTAMP 按 2000-01-01 UTC 起精确瞬间微秒绑定。
+pub fn TimestampWithTimeZoneMicrosecondsParameter(microsecondsSince2000Utc:int64)->BinaryParameter{
+    if(!ValidTimestampMicroseconds(microsecondsSince2000Utc)){return BinaryParameterFailure();}
+    return new BinaryParameter{Oid:1184,Data:Crypto.HexDecodeBytes(SignedHexBE(microsecondsSince2000Utc,8)),IsNull:false,Valid:true};
+}
+// @api Bind caller-owned exact raw 16-byte UUID, copying bytes. | 绑定调用方拥有的16字节原始 UUID，复制字节。
+pub fn UuidBytesParameter(value:bytes)->BinaryParameter{
+    if(value.Len()!=16){return BinaryParameterFailure();}return new BinaryParameter{Oid:2950,Data:value.Slice(0,16),IsNull:false,Valid:true};
+}
+// @api Bind UUID in canonical 8-4-4-4-12 hexadecimal form, either hex case. | 绑定规范 8-4-4-4-12 十六进制 UUID，允许大小写。
+pub fn UuidParameter(value:string)->BinaryParameter{
+    const raw=value.AsBytes();if(raw.Len()!=36){return BinaryParameterFailure();}var hex="";
+    for i in 0..36{
+        const c=raw[i];if(i==8||i==13||i==18||i==23){if(c!=45){return BinaryParameterFailure();}}
+        else if((c>=48&&c<=57)||(c>=65&&c<=70)||(c>=97&&c<=102)){hex+=value.Substr(i,1).ToLower();}else{return BinaryParameterFailure();}
+    }
+    return UuidBytesParameter(Crypto.HexDecodeBytes(hex));
+}
+fn uuidCanonicalText(raw:bytes)->string{
+    const h=Crypto.HexEncode(raw);return h.Substr(0,8)+"-"+h.Substr(8,4)+"-"+h.Substr(12,4)+"-"+h.Substr(16,4)+"-"+h.Substr(20,12);
 }
 pub class NumericText { Ok:bool; Error:string; Text:string; Scale:int32; }
 fn InvalidNumeric(reason:string) -> NumericText { return new NumericText { Ok:false, Error:reason, Text:"", Scale:0 }; }
@@ -963,6 +993,7 @@ fn BinaryParameterValid(parameter:BinaryParameter) -> bool {
         if (parameter.Oid==16) { return parameter.Data[0]<=1; }
         if (parameter.Oid==700 || parameter.Oid==701) { return FiniteFloatBits(parameter.Oid,RawBitsBE(parameter.Data,0,width)); }
         if (parameter.Oid==1082) { return ValidDateDays(ByteSignedBE(parameter.Data,0,4)); }
+        if (parameter.Oid==1114 || parameter.Oid==1184) { return ValidTimestampMicroseconds(ByteSignedBE(parameter.Data,0,8)); }
         return true;
     }
     if (parameter.Oid==17) { return true; }
@@ -992,7 +1023,7 @@ pub class BinaryColumn {
     Name:string; Oid:int32; Width:int32; TableOid:int64; Attribute:int32; TypeModifier:int64;
 }
 pub class BinaryCell {
-    Kind:string; Integer:int64; Boolean:bool; Text:string; Data:bytes; Float32Value:float32; Float64Value:float64; DateDaysSince2000:int32; NumericScale:int32;
+    Kind:string; Integer:int64; Boolean:bool; Text:string; Data:bytes; Float32Value:float32; Float64Value:float64; DateDaysSince2000:int32; NumericScale:int32; TimestampMicrosecondsSince2000:int64;
 }
 pub class BinaryDescription { Ok:bool; Error:string; Columns:List<BinaryColumn>; }
 pub class BinaryRow { Ok:bool; Error:string; Values:List<BinaryCell>; }
@@ -1047,10 +1078,10 @@ pub fn DecodeBinaryRow(body:bytes,columns:List<BinaryColumn>) -> BinaryRow {
         if (width==0 || width!=column.Width || offset>body.Len()-4) { return InvalidBinaryRow("invalid_binary_column"); }
         const size=ByteSignedBE(body,offset,4); offset+=4;
         if (size==-1) {
-            values.Push(new BinaryCell { Kind:"null", Integer:0, Boolean:false, Text:"", Data:Bytes.New(0), Float32Value:0.0 as float32, Float64Value:0.0, DateDaysSince2000:0, NumericScale:0 }); continue;
+            values.Push(new BinaryCell { Kind:"null", Integer:0, Boolean:false, Text:"", Data:Bytes.New(0), Float32Value:0.0 as float32, Float64Value:0.0, DateDaysSince2000:0, NumericScale:0, TimestampMicrosecondsSince2000:0 }); continue;
         }
         if (size<0 || size>body.Len()-offset || (width>0 && width!=size)) { return InvalidBinaryRow("invalid_binary_field_length"); }
-        var cell=new BinaryCell { Kind:"", Integer:0, Boolean:false, Text:"", Data:Bytes.New(0), Float32Value:0.0 as float32, Float64Value:0.0, DateDaysSince2000:0, NumericScale:0 };
+        var cell=new BinaryCell { Kind:"", Integer:0, Boolean:false, Text:"", Data:Bytes.New(0), Float32Value:0.0 as float32, Float64Value:0.0, DateDaysSince2000:0, NumericScale:0, TimestampMicrosecondsSince2000:0 };
         if (column.Oid==16) {
             if (body[offset]>1) { return InvalidBinaryRow("invalid_binary_boolean"); }
             cell.Kind="bool"; cell.Boolean=body[offset]==1;
@@ -1063,6 +1094,13 @@ pub fn DecodeBinaryRow(body:bytes,columns:List<BinaryColumn>) -> BinaryRow {
             const days=ByteSignedBE(body,offset,4);
             if (!ValidDateDays(days)) { return InvalidBinaryRow("invalid_or_infinite_date"); }
             cell.Kind="date"; cell.DateDaysSince2000=days as int32;
+        } else if (column.Oid==1114 || column.Oid==1184) {
+            const micros=ByteSignedBE(body,offset,8);
+            if(!ValidTimestampMicroseconds(micros)){return InvalidBinaryRow("invalid_or_infinite_timestamp");}
+            if(column.Oid==1114){cell.Kind="timestamp_without_time_zone";}else{cell.Kind="timestamp_with_time_zone";}
+            cell.TimestampMicrosecondsSince2000=micros;
+        } else if (column.Oid==2950) {
+            const raw=body.Slice(offset,offset+16);cell.Kind="uuid";cell.Text=uuidCanonicalText(raw);cell.Data=raw;
         } else if (width>0) { cell.Kind="int64"; cell.Integer=ByteSignedBE(body,offset,width); }
         else {
             const raw=body.Slice(offset,offset+(size as int32));

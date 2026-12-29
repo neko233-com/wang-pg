@@ -1,0 +1,26 @@
+// Disposable local PG16. Exact timestamp microseconds and UUID binary lanes.
+import "../src/lib.wang" as pg;
+fn main(){
+    const args=Os.Args();AssertEq(args.Len(),8);const address="127.0.0.1:"+args[0];const password=args[1];const lane=args[2];
+    const session=pg.ConnectLocalScram(address,"postgres","wang",password,args[3],2500);Assert(session.Connected);
+    const id="00112233-4455-6677-8899-AABBCCDDEEFF";
+    const params:List<pg.BinaryParameter> = [pg.TimestampMicrosecondsParameter(-211813488000000000),pg.TimestampMicrosecondsParameter(9223371331199999999),pg.TimestampWithTimeZoneMicrosecondsParameter(-211813488000000000),pg.TimestampWithTimeZoneMicrosecondsParameter(9223371331199999999),pg.TimestampWithTimeZoneMicrosecondsParameter(9007199254740993),pg.TimestampMicrosecondsParameter(-1),pg.UuidParameter(id),pg.UuidBytesParameter(Crypto.HexDecodeBytes("ffffffffffffffffffffffffffffffff")),pg.BinaryNullParameter(1114),pg.BinaryNullParameter(1184),pg.BinaryNullParameter(2950)];
+    const result=pg.ExecuteBinary(session,"SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11",params,16,2,65536);if(!result.Ok){Io.Println(result.Error);}Assert(result.Ok&&result.Rows.Len()==1&&result.Columns.Len()==11);
+    const row=result.Rows.Get(0);AssertEq(row.Get(0).Kind,"timestamp_without_time_zone");AssertEq(row.Get(0).TimestampMicrosecondsSince2000,-211813488000000000);AssertEq(row.Get(1).TimestampMicrosecondsSince2000,9223371331199999999);
+    AssertEq(row.Get(2).Kind,"timestamp_with_time_zone");AssertEq(row.Get(2).TimestampMicrosecondsSince2000,-211813488000000000);AssertEq(row.Get(3).TimestampMicrosecondsSince2000,9223371331199999999);AssertEq(row.Get(4).TimestampMicrosecondsSince2000,9007199254740993);AssertEq(row.Get(5).TimestampMicrosecondsSince2000,-1);
+    AssertEq(row.Get(6).Kind,"uuid");AssertEq(row.Get(6).Text,id.ToLower());AssertEq(Crypto.HexEncode(row.Get(6).Data),"00112233445566778899aabbccddeeff");AssertEq(row.Get(7).Text,"ffffffff-ffff-ffff-ffff-ffffffffffff");AssertEq(row.Get(8).Kind,"null");AssertEq(row.Get(9).Kind,"null");AssertEq(row.Get(10).Kind,"null");
+    AssertEq(result.Columns.Get(0).Oid,1114);AssertEq(result.Columns.Get(2).Oid,1184);AssertEq(result.Columns.Get(6).Oid,2950);
+    Assert(pg.ExecuteBinary(session,"CREATE TABLE IF NOT EXISTS temporal_fixture (lane TEXT PRIMARY KEY, naive TIMESTAMP(6), utc TIMESTAMPTZ(6), id UUID, nil_id UUID)",List.New(),8,2,65536).Ok);
+    Assert(pg.BeginTransaction(session).Ok);
+    const insertion=pg.ExecuteBinary(session,"INSERT INTO temporal_fixture VALUES($1,$2,$3,$4,$5) RETURNING naive,utc,id,nil_id",[pg.BinaryTextParameter(lane),pg.TimestampMicrosecondsParameter(-1),pg.TimestampWithTimeZoneMicrosecondsParameter(-1),pg.UuidParameter(id),pg.BinaryNullParameter(2950)],8,2,65536);Assert(insertion.Ok);
+    AssertEq(insertion.Rows.Get(0).Get(0).TimestampMicrosecondsSince2000,-1);AssertEq(insertion.Rows.Get(0).Get(1).TimestampMicrosecondsSince2000,-1);AssertEq(insertion.Rows.Get(0).Get(2).Text,id.ToLower());AssertEq(insertion.Rows.Get(0).Get(3).Kind,"null");AssertEq(insertion.Columns.Get(0).TypeModifier,6);AssertEq(insertion.Columns.Get(1).TypeModifier,6);
+    Assert(pg.CommitTransaction(session).Ok);
+    Assert(pg.ExecuteBinary(session,"SET TIME ZONE 'Asia/Shanghai'",List.New(),8,2,65536).Ok);
+    const observed=pg.ExecuteBinary(session,"SELECT naive,utc,id,nil_id FROM temporal_fixture WHERE lane=$1",[pg.BinaryTextParameter(lane)],8,2,65536);Assert(observed.Ok);AssertEq(observed.Rows.Get(0).Get(0).TimestampMicrosecondsSince2000,-1);AssertEq(observed.Rows.Get(0).Get(1).TimestampMicrosecondsSince2000,-1);AssertEq(observed.Rows.Get(0).Get(2).Text,id.ToLower());
+    const invalid=pg.ExecuteBinary(session,"SELECT $1",[pg.TimestampMicrosecondsParameter(9223371331200000000)],4,2,65536);Assert(!invalid.Ok&&!invalid.UnknownOutcome&&session.Connected);
+    const malformed=pg.ExecuteBinary(session,"SELECT $1",[pg.UuidParameter("invalid")],4,2,65536);Assert(!malformed.Ok&&!malformed.UnknownOutcome&&session.Connected);
+    const known=pg.ExecuteBinary(session,"SELECT 'invalid'::uuid",List.New(),4,2,65536);Assert(!known.Ok&&!known.UnknownOutcome&&known.Ready&&session.Connected);AssertEq(known.SqlState,"22P02");pg.CloseSession(session);
+    const queries=["SELECT 'infinity'::timestamp","SELECT '-infinity'::timestamp","SELECT 'infinity'::timestamptz","SELECT '-infinity'::timestamptz"];
+    for i in 0..queries.Len(){const isolated=pg.ConnectLocalScram(address,"postgres","wang",password,args[i+4],2500);Assert(isolated.Connected);const bad=pg.ExecuteBinary(isolated,queries[i],List.New(),4,2,65536);Assert(!bad.Ok&&bad.UnknownOutcome&&!isolated.Connected&&bad.Rows.Len()==0);AssertEq(bad.Error,"invalid_or_infinite_timestamp");}
+    Io.Println("PostgreSQL exact finite timestamp/timestamptz microseconds and UUID binary transaction PASS "+lane);
+}

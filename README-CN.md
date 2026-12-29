@@ -70,7 +70,7 @@ SQL/单值 64 KiB、128 参数、Bind 1 MiB，执行前范围/UTF-8/NUL 校验�
 `BinaryCell.Kind` 区分 signed int64、bool、UTF-8 text/varchar/char、
 任意 bytea（含 NUL）、NULL、空文本/空 bytes。纯解码器
 `DecodeBinaryDescription`、`DecodeBinaryRow` 拒绝畸形及不支持类型。
-原始阶段未支持 decimal/float/date；下方为新增精确类型。timestamp/time/UUID/arrays/未知 OID 不静默转换。
+原始阶段未支持 decimal/float/date；下方为新增精确类型。后续 temporal 扩展增加 timestamp/UUID；time/arrays/未知 OID 不静默转换。
 
 调用者上限 1–128 列、1–4096 行、128 B–2 MiB 回复总量（含 notice/status）、
 4096 帧和每次操作截止时间；精确校验 Parse/Bind/Describe/Command/Ready
@@ -108,7 +108,7 @@ bits，结果 Kind 为 float32/float64 及 Float32Value/Float64Value；
 TypeModifier 保留服务端原始列 typmod；目标 schema 和服务端运算可能
 自行舍入。参考 [PostgreSQL 16 NUMERIC](https://github.com/postgres/postgres/blob/REL_16_STABLE/src/backend/utils/adt/numeric.c)。
 保持已有有界列/行/字节/截止时间、SQLSTATE/未知结果关闭、不自动重放；
-timestamp/time/UUID 等其他 OID 仍明确不支持。
+本数值阶段 timestamp/time/UUID 等其他 OID 尚未支持。
 
 真实独立 PostgreSQL16.16 ARM64 Kiri（1 CPU/256 MiB 动态本地端口）
 Mac VM/native AOT 均通过：float32/64 负零/次正规 bits、最大有限
@@ -135,3 +135,26 @@ owned transport、原截止时间且只发一次。seam 本身不代表加密保
 回归与 TLS 验收待本地资源空闲，未宣称新真实 TLS/生产完成。
 
 可选同仓 tls 子包强制 PostgreSQL SSLRequest S、独立 CA/名称 TLS1.3 验证后才发送 Startup/SCRAM；实际 TLS 专用 PG16.16 临时实例原生 Linux x64 验证强类型提交、错误信任/密码且 N/X 不发送启动报文。公共同仓精确冷安装验收已通过，根包无 TLS 依赖，见 tls/README.md。
+
+## 精确有限时间戳和 UUID 二进制值
+
+TimestampMicrosecondsParameter (1114) 为无时区时间戳，
+TimestampWithTimeZoneMicrosecondsParameter (1184) 为 UTC 瞬时，
+均为 PostgreSQL epoch 2000-01-01 起有符号 int64 微秒，
+有限范围 [-211813488000000000, 9223371331200000000)，编解码均检查。
+Kind 分别 timestamp_without_time_zone / timestamp_with_time_zone，
+TimestampMicrosecondsSince2000 原值；不自动转换本地时区、不存偏移量、
+不解析日历字符串、不转换无穷。UuidParameter(2950) 仅接受标准
+8-4-4-4-12 十六进制（大小写均可），UuidBytesParameter 精确16字节，
+入参快照。结果 Kind=uuid、Data 精确原字节、Text 小写规范字符串，
+不生成 UUID/不限制版本。三种 OID 均严格区分 typed null；TIME、
+数组和其他未支持类型明确拒绝。
+
+真实缓存 PG16.16 独立 Kiri ARM64（1CPU/256MiB、随机本机端口、
+合成 SCRAM）Mac VM/native 均通过有限边界、>2^53、epoch -1、
+两种时间戳、UUID/typed null、事务插入返回提交及时区更改；
+非法参数未派发、UUID SQLSTATE 可继续、四种实际服务端无穷拒绝、
+未知结果关闭且无部分行。独立 psql 确认两行精确时间戳/UTC/UUID/NULL。
+integration/RunTemporalSession.sh 仅清理自有容器和编译临时目录。
+新增2及相邻数值2、二进制查询3定向 VM/native，包和消费者 ownership。
+当前根包本机明文证据，新增类型尚未复验可选 TLS、无远程/生产全平台结论。

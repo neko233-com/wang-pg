@@ -1,0 +1,28 @@
+import "../src/lib.wang" as pg;
+fn Hex(value:int64,width:int32)->string{const digits="0123456789abcdef";var out="";var n=value;for i in 0..width{const b=n%256;out=digits.Substr((b/16) as int32,1)+digits.Substr((b%16) as int32,1)+out;n=n/256;}return out;}
+fn Column(name:string,oid:int32,width:int32)->string{return Crypto.HexEncode(name)+"00"+"000000000000"+Hex(oid,4)+Hex(width,2)+"ffffffff0001";}
+@Test
+fn ExactTimestampWireAndFiniteBoundaries(){
+    const lower=pg.TimestampMicrosecondsParameter(-211813488000000000);const upper=pg.TimestampWithTimeZoneMicrosecondsParameter(9223371331199999999);Assert(lower.Valid&&upper.Valid);AssertEq(lower.Oid,1114);AssertEq(upper.Oid,1184);AssertEq(Crypto.HexEncode(lower.Data),"fd0f7cc1411fa000");AssertEq(Crypto.HexEncode(upper.Data),"7fffff5bb3b29fff");
+    Assert(!pg.TimestampMicrosecondsParameter(-211813488000000001).Valid);Assert(!pg.TimestampWithTimeZoneMicrosecondsParameter(9223371331200000000).Valid);Assert(!pg.TimestampMicrosecondsParameter(-9223372036854775808).Valid);Assert(!pg.TimestampWithTimeZoneMicrosecondsParameter(9223372036854775807).Valid);
+    const value=pg.TimestampWithTimeZoneMicrosecondsParameter(9007199254740993);Assert(value.Valid);AssertEq(Crypto.HexEncode(value.Data),"0020000000000001");
+    const description=pg.DecodeBinaryDescription(Crypto.HexDecodeBytes("0003"+Column("naive",1114,8)+Column("utc",1184,8)+Column("missing",1114,8)),4);Assert(description.Ok);
+    const row=pg.DecodeBinaryRow(Crypto.HexDecodeBytes("000300000008ffffffffffffffff000000080020000000000001ffffffff"),description.Columns);Assert(row.Ok);AssertEq(row.Values.Get(0).Kind,"timestamp_without_time_zone");AssertEq(row.Values.Get(0).TimestampMicrosecondsSince2000,-1);AssertEq(row.Values.Get(1).Kind,"timestamp_with_time_zone");AssertEq(row.Values.Get(1).TimestampMicrosecondsSince2000,9007199254740993);AssertEq(row.Values.Get(2).Kind,"null");
+    const desc=pg.DecodeBinaryDescription(Crypto.HexDecodeBytes("0001"+Column("t",1184,8)),1);Assert(desc.Ok);
+    for wire in ["8000000000000000","7fffffffffffffff","fd0f7cc1411f9fff","7fffff5bb3b2a000"]{const rejected=pg.DecodeBinaryRow(Crypto.HexDecodeBytes("000100000008"+wire),desc.Columns);Assert(!rejected.Ok);AssertEq(rejected.Error,"invalid_or_infinite_timestamp");AssertEq(rejected.Values.Len(),0);}
+    Assert(!pg.DecodeBinaryDescription(Crypto.HexDecodeBytes("0001"+Column("bad",1114,4)),1).Ok);
+    const forged=new pg.BinaryParameter{Oid:1184,Data:Crypto.HexDecodeBytes("7fffffffffffffff"),IsNull:false,Valid:true};Assert(!pg.ExtendedBinaryQuery("SELECT $1",[forged]).Ok);
+}
+@Test
+fn CanonicalUuidRawOwnedAndTypedNull(){
+    const id="00112233-4455-6677-8899-AABBCCDDEEFF";const uuid=pg.UuidParameter(id);Assert(uuid.Valid);AssertEq(uuid.Oid,2950);AssertEq(Crypto.HexEncode(uuid.Data),"00112233445566778899aabbccddeeff");
+    const raw=Crypto.HexDecodeBytes("ffffffffffffffffffffffffffffffff");const copied=pg.UuidBytesParameter(raw);Assert(copied.Valid);raw[0]=0;AssertEq(Crypto.HexEncode(copied.Data),"ffffffffffffffffffffffffffffffff");
+    for bad in ["","00112233445566778899aabbccddeeff",r"{00112233-4455-6677-8899-aabbccddeeff}","00112233-4455-6677-8899-aabbccddeezz","00112233_4455-6677-8899-aabbccddeeff","00112233-4455-6677-8899-aabbccddeef茶"]{Assert(!pg.UuidParameter(bad).Valid);}
+    Assert(!pg.UuidBytesParameter(Bytes.New(15)).Valid);Assert(!pg.UuidBytesParameter(Bytes.New(17)).Valid);
+    const desc=pg.DecodeBinaryDescription(Crypto.HexDecodeBytes("0002"+Column("id",2950,16)+Column("nil",2950,16)),2);Assert(desc.Ok);
+    const body=Crypto.HexDecodeBytes("00020000001000112233445566778899aabbccddeeffffffffff");const row=pg.DecodeBinaryRow(body,desc.Columns);Assert(row.Ok);body[6]=99;AssertEq(row.Values.Get(0).Kind,"uuid");AssertEq(row.Values.Get(0).Text,id.ToLower());AssertEq(Crypto.HexEncode(row.Values.Get(0).Data),"00112233445566778899aabbccddeeff");AssertEq(row.Values.Get(1).Kind,"null");
+    Assert(!pg.DecodeBinaryRow(Crypto.HexDecodeBytes("00020000000f00112233445566778899aabbccddee"+"ffffffff"),desc.Columns).Ok);
+    Assert(!pg.DecodeBinaryDescription(Crypto.HexDecodeBytes("0001"+Column("bad",2950,8)),1).Ok);
+    const frames=pg.ExtendedBinaryQuery("SELECT $1,$2,$3,$4,$5,$6",[pg.TimestampMicrosecondsParameter(0),pg.TimestampWithTimeZoneMicrosecondsParameter(-1),uuid,pg.BinaryNullParameter(1114),pg.BinaryNullParameter(1184),pg.BinaryNullParameter(2950)]);Assert(frames.Ok);Assert(frames.Parse.EndsWith("00060000045a000004a000000b860000045a000004a000000b86"));
+    const forged=new pg.BinaryParameter{Oid:2950,Data:Bytes.New(15),IsNull:false,Valid:true};Assert(!pg.ExtendedBinaryQuery("SELECT $1",[forged]).Ok);
+}
