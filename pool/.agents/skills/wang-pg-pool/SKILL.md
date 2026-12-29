@@ -11,3 +11,5 @@ description: Use a bounded single-owner optional PostgreSQL local SCRAM pool, pr
 - Run RunLocalTests.sh and RunPoolSession.sh only on isolated cached disposable PG16 with resource headroom. Actual Mac VM/native, independent psql commit+0 residual channels, private field/forge/concrete cast external negative, generation exhaustion. No live remote/TLS pool, multi-thread, performance or production platform guarantee.
 
 - Reviewed exact root+pool source `6d079526be2438a5bb7c72bd40f890bd50db1381`, cold v3 two-row lock `4274f7cc79761f857a4ae9992d02f7ef8ad205e308f8a64353efaf4f5707e4a4`; strict ordinary5/206/33 and nested installed list1/VM/native1/1 with Git disabled, unchanged lock. Run RunColdPool.sh with exact pin. Actual local PG proof separate; no remote service.
+
+- On verified desktop Wang use explicit Crypto.SecureRandomBytes(32) for fresh independent identity seed and SecureRandomBytes(24) per SCRAM nonce, check Result then Crypto.HexEncode. Entropy failure before admission, never legacy Random/Uuid fallback or logs. Core scope 777b493d (Mac/Linux actual, Windows linked only).

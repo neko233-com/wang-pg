@@ -85,3 +85,5 @@ Git disabled after acquisition: ordinary strict5/206/33, nested installed
 list1 and VM/native1/1, lock unchanged. Run
 `WANG_GATE_COMPILER=wang bash pool/RunColdPool.sh <exact pin>` from parent.
 This is separate from the actual disposable database fixture.
+
+Current verified desktop Wang provides Crypto.SecureRandomBytes. Explicitly generate independent32-byte identity and24-byte fresh nonce Results, check success before Crypto.HexEncode. Entropy failure aborts admission; no hidden RNG, fallback or retry.
