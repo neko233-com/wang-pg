@@ -100,3 +100,5 @@ Exact existing local live regression VM/native passes after extraction,
 synthetic admission now 2/2 plus generation1/1 each, no-hidden retry tested.
 
 Canonical source migration checked under CWANG=0 strict19f primary local root/child graph; historical live DB/native receipts are version-bound, not current peer qualification.
+
+Exact canonical installed public source96b3be1fa13fda1749f8262560411a26917636fb four-row v3 lock d51a9efc0cd13bfdf987b6cd2e3f56291592a5eda73a14c97b2ec396a57b1775 (unchanged), strict 8 modules/255 functions/41 structs ownership clean with Git-only PATH and CWANG=0 retirement compiler19f2689. Pool API regenerated from locked alias. No actual database contact.
