@@ -1,0 +1,11 @@
+import "../src/Lib.wang" as Pg;
+
+fn main() {
+    Io.Println(Pg.StartupMessage("neko", "db"));
+    const bare: string = Pg.ScramClientFirstBare("user", "rOprNGfwEbeRWgbNEkqO");
+    const fin = Pg.ScramClientFinal(bare, "r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096", "pencil");
+    Io.Println(fin.ClientProofB64);
+    const cols: List<string> = List.New();
+    cols.Push("id");
+    Io.Println(Pg.RowDescription(cols).Len());
+}

@@ -1,13 +1,13 @@
 // Synthetic disposable PostgreSQL SCRAM only.
-import pg;
-import pool;
-fn query(p:pool.Pool,lease:pool.Lease,sql:string)->pg.BinaryTable{return p.ExecuteBinary(lease,sql,List.New(),4,2,65536);}
-fn pid(p:pool.Pool,lease:pool.Lease)->int64{const result=query(p,lease,"SELECT pg_backend_pid()");Assert(result.Ok&&result.Rows.Len()==1);return result.Rows.Get(0).Get(0).Integer;}
+import Pg;
+import PgPool;
+fn query(p:PgPool.Pool,lease:PgPool.Lease,sql:string)->Pg.BinaryTable{return p.ExecuteBinary(lease,sql,List.New(),4,2,65536);}
+fn pid(p:PgPool.Pool,lease:PgPool.Lease)->int64{const result=query(p,lease,"SELECT pg_backend_pid()");Assert(result.Ok&&result.Rows.Len()==1);return result.Rows.Get(0).Get(0).Integer;}
 fn main(){
     const args=Os.Args();AssertEq(args.Len(),13);
     const address="127.0.0.1:"+args[0];const secret=args[1];const lane=args[2];
-    const p=pool.NewLocalScramPool(address,"postgres","wang",secret,args[3],2,2000,60000);
-    const other=pool.NewLocalScramPool(address,"postgres","wang",secret,args[4],1,2000,30);
+    const p=PgPool.NewLocalScramPool(address,"postgres","wang",secret,args[3],2,2000,60000);
+    const other=PgPool.NewLocalScramPool(address,"postgres","wang",secret,args[4],1,2000,30);
     Assert(!p.Stats().Closed);AssertEq(p.Stats().Empty,2);
     const a=p.Acquire(args[5]);const b=p.Acquire(args[6]);Assert(a.Ok&&b.Ok);AssertEq(p.Stats().Leased,2);
     const pa=pid(p,a);const pb=pid(p,b);Assert(pa>0&&pb>0&&pa!=pb);
@@ -20,7 +20,7 @@ fn main(){
     const a2=p.Acquire(args[10]);Assert(a2.Ok);Assert(!p.IsActive(a));Assert(!query(p,a,"SELECT 1").Ok);AssertEq(pid(p,a2),pa);AssertEq(pid(p,b),pb);
     const clean=query(p,a2,"SELECT to_regclass('pg_temp.dirty_pool_temp') IS NULL,current_setting('application_name') <> 'dirty-pool'");Assert(clean.Ok&&clean.Rows.Get(0).Get(0).Boolean&&clean.Rows.Get(0).Get(1).Boolean);
     Assert(query(p,b,"CREATE TABLE IF NOT EXISTS pool_fixture (lane TEXT PRIMARY KEY)").Ok);
-    Assert(p.Begin(a2).Ok);const values:List<pg.BinaryParameter> = List.New();values.Push(pg.BinaryTextParameter(lane));
+    Assert(p.Begin(a2).Ok);const values:List<Pg.BinaryParameter> = List.New();values.Push(Pg.BinaryTextParameter(lane));
     Assert(p.ExecuteBinary(a2,"INSERT INTO pool_fixture VALUES($1)",values,1,1,16384).Ok);
     const dropped=p.Release(a2);Assert(dropped.Ok&&!dropped.Reused);AssertEq(dropped.Reason,"discarded");AssertEq(p.Stats().Empty,1);
     const noRow=query(p,b,"SELECT COUNT(*) FROM pool_fixture");Assert(noRow.Ok);AssertEq(noRow.Rows.Get(0).Get(0).Integer,0);

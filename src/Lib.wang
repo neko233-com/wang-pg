@@ -1,8 +1,8 @@
 // wang-pg — PostgreSQL wire codec: startup/query frames, SCRAM-SHA-256 client, simple query text results.
 // Includes bounded loopback trust/SCRAM sessions and unnamed text/binary extended query. No TLS.
 
-import baseenc;
-import utf8;
+import BaseEnc;
+import Utf8;
 
 fn HexByte(v: int64) -> string {
     const digits: string = "0123456789abcdef";
@@ -170,7 +170,7 @@ pub fn ScramClientFinal(client_first_bare: string, server_first: string, passwor
     // Printable ASCII is the only supported password profile. No Unicode
     // SASLprep claim, no silent password normalization.
     if (!PrintableAscii(password, 1, 1024)) { return ScramFailure("unsupported_password_profile"); }
-    const salt_decoded = baseenc.base64(true).decode(salt_b64);
+    const salt_decoded = BaseEnc.base64(true).decode(salt_b64);
     if (!salt_decoded.ok || salt_decoded.data.Len() < 8 || salt_decoded.data.Len() > 64) { return ScramFailure("invalid_salt"); }
     const salt_hex: string = Crypto.HexEncode(salt_decoded.data);
     const salted_hex: string = Crypto.Pbkdf2Sha256Hex(Crypto.HexEncode(password), salt_hex, iterations);
@@ -180,10 +180,10 @@ pub fn ScramClientFinal(client_first_bare: string, server_first: string, passwor
     const auth_message: string = client_first_bare + "," + server_first + "," + final_no_proof;
     const client_sig: string = Crypto.HmacSha256Hex(stored_key, Crypto.HexEncode(auth_message));
     const proof_hex: string = XorHex(client_key, client_sig);
-    const proof_b64: string = baseenc.base64(true).encode(Crypto.HexDecodeBytes(proof_hex));
+    const proof_b64: string = BaseEnc.base64(true).encode(Crypto.HexDecodeBytes(proof_hex));
     const server_key: string = Crypto.HmacSha256Hex(salted_hex, Crypto.HexEncode("Server Key"));
     const server_sig_hex: string = Crypto.HmacSha256Hex(server_key, Crypto.HexEncode(auth_message));
-    const server_sig_b64: string = baseenc.base64(true).encode(Crypto.HexDecodeBytes(server_sig_hex));
+    const server_sig_b64: string = BaseEnc.base64(true).encode(Crypto.HexDecodeBytes(server_sig_hex));
     return new ScramFinal {
         Ok: true,
         ClientFinal: final_no_proof + ",p=" + proof_b64,
@@ -233,7 +233,7 @@ class DecodedText {
 }
 fn DecodeText(hex: string, start: int64, end: int64) -> DecodedText {
     var bytes = Crypto.HexDecodeBytes(hex.Substr(start as int32, (end-start) as int32));
-    if (utf8.first_error(bytes) >= 0) { return new DecodedText { Ok: false, Text: "" }; }
+    if (Utf8.first_error(bytes) >= 0) { return new DecodedText { Ok: false, Text: "" }; }
     return new DecodedText { Ok: true, Text: bytes.AsString() };
 }
 
@@ -831,7 +831,7 @@ pub fn BoolParameter(value:bool) -> BinaryParameter {
 pub fn BinaryTextParameter(value:string) -> BinaryParameter {
     if (value.Contains("\u{0000}") || value.AsBytes().Len()>65536) { return BinaryParameterFailure(); }
     const data=value.AsBytes();
-    if (!utf8.valid(data)) { return BinaryParameterFailure(); }
+    if (!Utf8.valid(data)) { return BinaryParameterFailure(); }
     return new BinaryParameter { Oid:25, Data:data, IsNull:false, Valid:true };
 }
 pub fn BytesParameter(value:bytes) -> BinaryParameter {
@@ -998,7 +998,7 @@ fn BinaryParameterValid(parameter:BinaryParameter) -> bool {
     }
     if (parameter.Oid==17) { return true; }
     if (parameter.Oid==1700) { return DecodeBinaryNumeric(parameter.Data).Ok; }
-    if (!utf8.valid(parameter.Data)) { return false; }
+    if (!Utf8.valid(parameter.Data)) { return false; }
     for b in 0..parameter.Data.Len() { if (parameter.Data[b]==0) { return false; } }
     return true;
 }
@@ -1057,7 +1057,7 @@ pub fn DecodeBinaryDescription(body:bytes,maxColumns:int32) -> BinaryDescription
     for i in 0..count {
         const nameEnd=ByteCStringEnd(body,offset,1024);
         if (nameEnd<0 || nameEnd>body.Len()-19) { return InvalidBinaryDescription("invalid_column_metadata"); }
-        const raw=body.Slice(offset,nameEnd); if (!utf8.valid(raw)) { return InvalidBinaryDescription("invalid_column_name_utf8"); }
+        const raw=body.Slice(offset,nameEnd); if (!Utf8.valid(raw)) { return InvalidBinaryDescription("invalid_column_name_utf8"); }
         const table=ByteUnsignedBE(body,nameEnd+1,4); const attribute=ByteSignedBE(body,nameEnd+5,2) as int32;
         const oid=ByteUnsignedBE(body,nameEnd+7,4);
         if (oid>2147483647) { return InvalidBinaryDescription("column_oid_unsupported"); }
@@ -1109,7 +1109,7 @@ pub fn DecodeBinaryRow(body:bytes,columns:List<BinaryColumn>) -> BinaryRow {
                 const numeric=DecodeBinaryNumeric(raw); if (!numeric.Ok) { return InvalidBinaryRow(numeric.Error); }
                 cell.Kind="decimal"; cell.Text=numeric.Text; cell.NumericScale=numeric.Scale;
             } else {
-                if (!utf8.valid(raw)) { return InvalidBinaryRow("invalid_binary_text_utf8"); }
+                if (!Utf8.valid(raw)) { return InvalidBinaryRow("invalid_binary_text_utf8"); }
                 for j in 0..raw.Len() { if (raw[j]==0) { return InvalidBinaryRow("invalid_binary_text_nul"); } }
                 cell.Kind="string"; cell.Text=raw.AsString();
             }
@@ -1188,7 +1188,7 @@ pub fn ExecuteBinary(session:Session,sql:string,parameters:List<BinaryParameter>
         }
         if (phase==3 && frame.Kind=="43") {
             const end=ByteCStringEnd(body,0,1024);
-            if (end<1 || end+1!=body.Len() || !utf8.valid(body.Slice(0,end))) { return AbortBinary(session,"invalid_binary_command_tag"); }
+            if (end<1 || end+1!=body.Len() || !Utf8.valid(body.Slice(0,end))) { return AbortBinary(session,"invalid_binary_command_tag"); }
             tag=body.Slice(0,end).AsString(); phase=4; continue;
         }
         return AbortBinary(session,"unexpected_binary_query_message");

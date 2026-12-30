@@ -1,8 +1,8 @@
-import "../src/lib.wang" as pg;
+import "../src/Lib.wang" as Pg;
 
 @Test
 fn startup_message_has_protocol_and_key_values() {
-    const msg: string = pg.StartupMessage("neko", "game");
+    const msg: string = Pg.StartupMessage("neko", "game");
     Assert(msg.StartsWith("0000002100030000"));
     Assert(msg.Contains("7573657200" + Crypto.HexEncode("neko") + "00"));
     Assert(msg.Contains("646174616261736500" + Crypto.HexEncode("game") + "00"));
@@ -11,31 +11,31 @@ fn startup_message_has_protocol_and_key_values() {
 
 @Test
 fn query_and_auth_frames() {
-    const q: string = pg.QueryMessage("SELECT 1");
+    const q: string = Pg.QueryMessage("SELECT 1");
     Assert(q.StartsWith("510000000d"));
     Assert(q.EndsWith(Crypto.HexEncode("SELECT 1") + "00"));
-    Assert(pg.PasswordMessage("pw").StartsWith("7000000007"));
-    AssertEq(pg.TerminateMessage(), "5800000004");
+    Assert(Pg.PasswordMessage("pw").StartsWith("7000000007"));
+    AssertEq(Pg.TerminateMessage(), "5800000004");
 }
 
 @Test
 fn scram_matches_rfc7677_vector() {
-    const bare: string = pg.ScramClientFirstBare("user", "rOprNGfwEbeRWgbNEkqO");
+    const bare: string = Pg.ScramClientFirstBare("user", "rOprNGfwEbeRWgbNEkqO");
     AssertEq(bare, "n=user,r=rOprNGfwEbeRWgbNEkqO");
-    AssertEq(pg.ScramClientFirst("user", "rOprNGfwEbeRWgbNEkqO"), "n,,n=user,r=rOprNGfwEbeRWgbNEkqO");
+    AssertEq(Pg.ScramClientFirst("user", "rOprNGfwEbeRWgbNEkqO"), "n,,n=user,r=rOprNGfwEbeRWgbNEkqO");
     const server_first: string = "r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096";
-    const fin = pg.ScramClientFinal(bare, server_first, "pencil");
+    const fin = Pg.ScramClientFinal(bare, server_first, "pencil");
     Assert(fin.Ok);
     AssertEq(fin.ClientProofB64, "dHzbZapWIk4jUhN+Ute9ytag9zjfMHgsqmmiz7AndVQ=");
     AssertEq(fin.ExpectedServerSignatureB64, "6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=");
     Assert(fin.ClientFinal.EndsWith(",p=" + fin.ClientProofB64));
-    Assert(pg.ScramVerifyServerFinal("v=" + fin.ExpectedServerSignatureB64, fin.ExpectedServerSignatureB64));
-    Assert(!pg.ScramVerifyServerFinal("v=bad", fin.ExpectedServerSignatureB64));
+    Assert(Pg.ScramVerifyServerFinal("v=" + fin.ExpectedServerSignatureB64, fin.ExpectedServerSignatureB64));
+    Assert(!Pg.ScramVerifyServerFinal("v=bad", fin.ExpectedServerSignatureB64));
 }
 
 @Test
 fn scram_rejects_malformed_server_first() {
-    const fin = pg.ScramClientFinal("n=user,r=abc", "r=abc", "pw");
+    const fin = Pg.ScramClientFinal("n=user,r=abc", "r=abc", "pw");
     Assert(!fin.Ok);
     AssertEq(fin.Error, "malformed_server_first");
 }
@@ -48,8 +48,8 @@ fn parses_simple_query_text_result() {
     const vals: List<string> = List.New();
     vals.Push("1");
     vals.Push("neko");
-    const stream: string = pg.RowDescription(cols) + pg.DataRow(vals) + pg.CommandComplete("SELECT 1") + pg.ReadyForQuery();
-    const t = pg.ParseSimpleQuery(stream);
+    const stream: string = Pg.RowDescription(cols) + Pg.DataRow(vals) + Pg.CommandComplete("SELECT 1") + Pg.ReadyForQuery();
+    const t = Pg.ParseSimpleQuery(stream);
     Assert(t.Ok);
     AssertEq(t.Columns.Len(), 2);
     AssertEq(t.Columns.Get(1), "name");
@@ -62,8 +62,8 @@ fn parses_simple_query_text_result() {
 @Test
 fn reports_error_response_message() {
     const err_body: string = "53" + "4552524f5200" + "4d" + Crypto.HexEncode("boom") + "00" + "00";
-    const stream: string = "45" + "00000012" + err_body + pg.ReadyForQuery();
-    const t = pg.ParseSimpleQuery(stream);
+    const stream: string = "45" + "00000012" + err_body + Pg.ReadyForQuery();
+    const t = Pg.ParseSimpleQuery(stream);
     Assert(!t.Ok);
     AssertEq(t.Error, "boom");
     Assert(t.Ready);
@@ -71,19 +71,19 @@ fn reports_error_response_message() {
 
 @Test
 fn ScramRejectsUnsafeChallengeBeforeDerivation() {
-    var bare = pg.ScramClientFirstBare("user", "1234567890abcdefghijkl");
+    var bare = Pg.ScramClientFirstBare("user", "1234567890abcdefghijkl");
     var salt = "W22ZaJ0SNY7soEsUEjb6gQ==";
     var validNonce = "1234567890abcdefghijklSERVER";
     var prefix = "r="+validNonce+",s="+salt+",i=";
     for invalid in ["0","4095","100001","99999999999999999","nope","-1","04096","4096,extra=x"] {
-        var result = pg.ScramClientFinal(bare, prefix+invalid, "test-password");
+        var result = Pg.ScramClientFinal(bare, prefix+invalid, "test-password");
         Assert(!result.Ok); AssertEq(result.ClientProofB64, "");
     }
-    AssertEq(pg.ScramClientFinal(bare, "r=other-nonce-abcdefghijklmnop,s="+salt+",i=4096", "test-password").Error, "invalid_server_nonce");
-    AssertEq(pg.ScramClientFinal(bare, "r=1234567890abcdefghijkl,s="+salt+",i=4096", "test-password").Error, "invalid_server_nonce");
-    Assert(!pg.ScramClientFinal(bare, "r="+validNonce+",s="+salt+",s="+salt+",i=4096", "test-password").Ok);
-    Assert(!pg.ScramClientFinal(bare, "m=req,r="+validNonce+",s="+salt+",i=4096", "test-password").Ok);
-    AssertEq(pg.ScramClientFinal(bare, "r="+validNonce+",s=bad!,i=4096", "test-password").Error, "invalid_salt");
-    AssertEq(pg.ScramClientFinal(bare, prefix+"4096", "茶").Error, "unsupported_password_profile");
-    Assert(!pg.ScramVerifyServerFinal("v=invalid", ""));
+    AssertEq(Pg.ScramClientFinal(bare, "r=other-nonce-abcdefghijklmnop,s="+salt+",i=4096", "test-password").Error, "invalid_server_nonce");
+    AssertEq(Pg.ScramClientFinal(bare, "r=1234567890abcdefghijkl,s="+salt+",i=4096", "test-password").Error, "invalid_server_nonce");
+    Assert(!Pg.ScramClientFinal(bare, "r="+validNonce+",s="+salt+",s="+salt+",i=4096", "test-password").Ok);
+    Assert(!Pg.ScramClientFinal(bare, "m=req,r="+validNonce+",s="+salt+",i=4096", "test-password").Ok);
+    AssertEq(Pg.ScramClientFinal(bare, "r="+validNonce+",s=bad!,i=4096", "test-password").Error, "invalid_salt");
+    AssertEq(Pg.ScramClientFinal(bare, prefix+"4096", "茶").Error, "unsupported_password_profile");
+    Assert(!Pg.ScramVerifyServerFinal("v=invalid", ""));
 }

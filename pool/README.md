@@ -7,16 +7,16 @@ compiler/dependency requirements. This child requires the compiler's
 checked module-local private fields.
 
 ```wang
-import pg;
-import pool;
+import Pg;
+import PgPool;
 // seed: fresh independently generated CSPRNG 32-byte lowercase hex string;
 // nonce: fresh unpredictable SCRAM nonce from the caller.
 fn usePool(seed:string,nonce:string,password:string){
-    const p=pool.NewLocalScramPool("127.0.0.1:5432","app","db",password,seed,4,1500,30000);
+    const p=PgPool.NewLocalScramPool("127.0.0.1:5432","app","db",password,seed,4,1500,30000);
     const lease=p.Acquire(nonce);
     if(lease.Ok){
-        const parameters:List<pg.BinaryParameter> = List.New();
-        parameters.Push(pg.Int32Parameter(7));
+        const parameters:List<Pg.BinaryParameter> = List.New();
+        parameters.Push(Pg.Int32Parameter(7));
         const result=p.ExecuteBinary(lease,"SELECT $1",parameters,1,1,16384);
         if(result.Ok){Io.Println(result.Rows.Get(0).Get(0).Integer);}
         p.Release(lease);
@@ -98,3 +98,5 @@ and optional [verified TLS](../pool-tls/README.md) wrappers keep private
 configuration and expose only `Pool`; neither casts to TrustedPoolEngine.
 Exact existing local live regression VM/native passes after extraction,
 synthetic admission now 2/2 plus generation1/1 each, no-hidden retry tested.
+
+Canonical source migration checked under CWANG=0 strict19f primary local root/child graph; historical live DB/native receipts are version-bound, not current peer qualification.

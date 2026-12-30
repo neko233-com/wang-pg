@@ -173,3 +173,7 @@ integration/RunTemporalSession.sh 仅清理自有容器和编译临时目录。
 可选 [TLS 连接池](pool-tls/README-CN.md) 与本地 pool 共用单所有者租约引擎；实际独立 TLS-only PG16.16 Linux x64 native 验证，根库无 TLS 依赖。
 
 当前可选 [TLS 池](pool-tls/README.md) 官方内置提供器显式 CWANG=0 实际通过，四行同版本锁不变，Linux amd64 目标 guest 和 ARM64 PostgreSQL16.16 隔离实例，TLS1.3、错误信任/密码、SSLRequest 拒绝、双槽复位/回滚/未知关闭、独立单行/零残留。无外部 TLS archive 或用户 C 工具链，直接 TLS 独立用例本次不重复。
+
+## Canonical source / 规范源码
+
+Mac strict retirement compiler19f2689062bb CWANG=0: root ownership clean, 24/24 local synthetic VM actual, optional same-source child graphs ownership clean and pool 2/2 local admission/no replay; 125 compiler API entries regenerated. Use Pg, PgPool, PgTls, PgPoolTls canonical dependency keys and exact root entry `src/Lib.wang`. Historical native/live DB receipts retain their exact source/lock; no new live DB or native claim.

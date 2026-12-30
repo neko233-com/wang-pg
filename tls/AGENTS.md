@@ -12,3 +12,5 @@ Read `.agents/skills/wang-pg-tls/SKILL.md` first. Optional native Linux x64 TLS1
 <!-- /wang-cwang-policy:v2 -->
 
 Current official bundled native TLS stock0 verified through actual pool-tls Linux amd64 target graph; no external archive or user compiler/linker/SDK. Git source custody allowed. Separate direct TLS script migration not rerun; prior archive1 receipts historical.
+
+- Use canonical PascalCase code-visible aliases Pg, PgPool, PgTls, PgPoolTls and exact entry file paths; preserve Git origin/subdir/commit identity. No retired aliases.

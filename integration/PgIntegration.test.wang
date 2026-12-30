@@ -1,21 +1,21 @@
-import "../src/lib.wang" as pg;
-import "SessionFixturePort.wang" as fixture;
+import "../src/Lib.wang" as Pg;
+import "SessionFixturePort.wang" as Fixture;
 
 @Test
 fn PostgreSQLRealServerSingleQuery() {
     // Dedicated loopback fixture only: no persistent tables or existing DBs.
-    var session = pg.ConnectLocalTrust("127.0.0.1:" + fixture.Port(), "postgres", "wang", 2000);
+    var session = Pg.ConnectLocalTrust("127.0.0.1:" + Fixture.Port(), "postgres", "wang", 2000);
     Assert(session.Connected);
-    var selected = pg.ExecuteParameterized(session, "SELECT 1 AS answer", List.New());
+    var selected = Pg.ExecuteParameterized(session, "SELECT 1 AS answer", List.New());
     Assert(selected.Ok && selected.Ready);
     AssertEq(selected.Columns.Get(0), "answer");
     AssertEq(selected.Rows.Get(0).Get(0), "1");
-    var values: List<pg.QueryParameter> = List.New();
-    values.Push(pg.TextParameter("王"));
-    values.Push(pg.NullParameter());
-    var text = pg.ExecuteParameterized(session, "SELECT $1::text AS name, $2::text AS absent", values);
+    var values: List<Pg.QueryParameter> = List.New();
+    values.Push(Pg.TextParameter("王"));
+    values.Push(Pg.NullParameter());
+    var text = Pg.ExecuteParameterized(session, "SELECT $1::text AS name, $2::text AS absent", values);
     Assert(text.Ok && text.Ready);
     AssertEq(text.Rows.Get(0).Get(0), "王");
     Assert(text.Nulls.Get(0).Get(1));
-    pg.CloseSession(session);
+    Pg.CloseSession(session);
 }

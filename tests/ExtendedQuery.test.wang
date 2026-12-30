@@ -1,11 +1,11 @@
-import "../src/lib.wang" as pg;
+import "../src/Lib.wang" as Pg;
 
 @Test
 fn ParameterizedFramesKeepValuesSeparate() {
-    var params: List<pg.QueryParameter> = List.New();
-    params.Push(pg.TextParameter("x'; DROP TABLE t;--"));
-    params.Push(pg.NullParameter());
-    var encoded = pg.ExtendedQuery("SELECT $1, $2", params);
+    var params: List<Pg.QueryParameter> = List.New();
+    params.Push(Pg.TextParameter("x'; DROP TABLE t;--"));
+    params.Push(Pg.NullParameter());
+    var encoded = Pg.ExtendedQuery("SELECT $1, $2", params);
     Assert(encoded.Ok);
     AssertEq(encoded.Parse, "50000000150053454c4543542024312c202432000000");
     Assert(encoded.Bind.StartsWith("42"));
@@ -18,30 +18,30 @@ fn ParameterizedFramesKeepValuesSeparate() {
 fn DecodesNullAndRejectsMalformedFrames() {
     var cols: List<string> = List.New();
     cols.Push("empty"); cols.Push("missing");
-    var stream = pg.RowDescription(cols) + "440000000e000200000000ffffffff" + pg.CommandComplete("SELECT 1") + pg.ReadyForQuery();
-    var t = pg.ParseSimpleQuery(stream);
+    var stream = Pg.RowDescription(cols) + "440000000e000200000000ffffffff" + Pg.CommandComplete("SELECT 1") + Pg.ReadyForQuery();
+    var t = Pg.ParseSimpleQuery(stream);
     Assert(t.Ok);
     Assert(t.Ready);
     AssertEq(t.Rows.Get(0).Get(0), "");
     Assert(!t.Nulls.Get(0).Get(0));
     Assert(t.Nulls.Get(0).Get(1));
-    Assert(!pg.ParseSimpleQuery(pg.RowDescription(cols) + "440000000e0002000000024142ffff" + pg.ReadyForQuery()).Ok);
-    Assert(!pg.ParseSimpleQuery(pg.ReadyForQuery() + "00").Ok);
-    Assert(!pg.ParseSimpleQuery("5a00000005zz").Ok);
+    Assert(!Pg.ParseSimpleQuery(Pg.RowDescription(cols) + "440000000e0002000000024142ffff" + Pg.ReadyForQuery()).Ok);
+    Assert(!Pg.ParseSimpleQuery(Pg.ReadyForQuery() + "00").Ok);
+    Assert(!Pg.ParseSimpleQuery("5a00000005zz").Ok);
 }
 @Test
 fn RejectsEmbeddedNullInStatement() {
-    var params: List<pg.QueryParameter> = List.New();
-    Assert(!pg.ExtendedQuery("SELECT 1\u{0000}", params).Ok);
+    var params: List<Pg.QueryParameter> = List.New();
+    Assert(!Pg.ExtendedQuery("SELECT 1\u{0000}", params).Ok);
 }
 
 @Test
 fn QueryRequiresActualCompletionAndValidUtf8() {
-    var bare = pg.ParseSimpleQuery(pg.ReadyForQuery());
+    var bare = Pg.ParseSimpleQuery(Pg.ReadyForQuery());
     Assert(!bare.Ok); Assert(!bare.Ready); AssertEq(bare.Error,"missing_command_completion");
     Assert(!bare.UnknownOutcome); // offline codec has not dispatched anything
     var cols: List<string> = List.New(); cols.Push("v");
-    var invalid = pg.ParseSimpleQuery(pg.RowDescription(cols)+"440000000b000100000001ff"+pg.CommandComplete("SELECT 1")+pg.ReadyForQuery());
+    var invalid = Pg.ParseSimpleQuery(Pg.RowDescription(cols)+"440000000b000100000001ff"+Pg.CommandComplete("SELECT 1")+Pg.ReadyForQuery());
     Assert(!invalid.Ok); AssertEq(invalid.Error,"invalid_utf8");
-    Assert(pg.ParseSimpleQuery("4900000004"+pg.ReadyForQuery()).Ok);
+    Assert(Pg.ParseSimpleQuery("4900000004"+Pg.ReadyForQuery()).Ok);
 }

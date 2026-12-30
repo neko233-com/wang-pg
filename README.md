@@ -184,8 +184,8 @@ automatically replay a write; use fresh explicitly authorized connection to
 reconcile. Existing text lane and transaction helpers remain available.
 
 ```wang
-const result = pg.ExecuteBinary(session, "SELECT name,payload FROM players WHERE id=$1",
-    [pg.Int64Parameter(7)], 8, 4, 65536);
+const result = Pg.ExecuteBinary(session, "SELECT name,payload FROM players WHERE id=$1",
+    [Pg.Int64Parameter(7)], 8, 4, 65536);
 if (result.Ok && result.Rows.Len() == 1) {
     Io.Println(result.Rows.Get(0).Get(0).Text);
 }
@@ -331,3 +331,7 @@ For current verified desktop Wang, generate the SCRAM nonce from an explicit fre
 Optional verified native TLS PostgreSQL pool: [pool-tls](pool-tls/README.md), shared checked single-owner lease engine with [pool](pool/README.md), actual disposable TLS-only PG16.16 native Linux x64 gate. Root stays TLS-free.
 
 Current [official bundled stock0 TLS pool](pool-tls/README.md), same shared pg_tls transport actual on Linux amd64 guest with cached private PostgreSQL16.16 TLS1.3, exact four-row cold lock unchanged, SSLRequest N/X no startup, wrong trust/auth/plaintext refusal, two-slot/reset/rollback/unknown close and independently one row/no residual. No external TLS archive or C toolchain; separate direct standalone script migrated but not rerun, previous archive receipts historical.
+
+## Canonical source / 规范源码
+
+Mac strict retirement compiler19f2689062bb CWANG=0: root ownership clean, 24/24 local synthetic VM actual, optional same-source child graphs ownership clean and pool 2/2 local admission/no replay; 125 compiler API entries regenerated. Use Pg, PgPool, PgTls, PgPoolTls canonical dependency keys and exact root entry `src/Lib.wang`. Historical native/live DB receipts retain their exact source/lock; no new live DB or native claim.

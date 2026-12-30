@@ -20,14 +20,14 @@ name = "wang-pg-pool-tls-gate"
 version = "0.1.0"
 entry = "Main.wang"
 [dependencies]
-pg = { git = "https://github.com/neko233-com/wang-pg", branch = "main" }
-pg_tls = { git_package = { origin = "https://github.com/neko233-com/wang-pg", branch = "main", subdir = "tls" } }
-pool = { git_package = { origin = "https://github.com/neko233-com/wang-pg", branch = "main", subdir = "pool" } }
-pool_tls = { git_package = { origin = "https://github.com/neko233-com/wang-pg", branch = "main", subdir = "pool-tls" } }
+Pg = { git = "https://github.com/neko233-com/wang-pg", branch = "main" }
+PgTls = { git_package = { origin = "https://github.com/neko233-com/wang-pg", branch = "main", subdir = "tls" } }
+PgPool = { git_package = { origin = "https://github.com/neko233-com/wang-pg", branch = "main", subdir = "pool" } }
+PgPoolTls = { git_package = { origin = "https://github.com/neko233-com/wang-pg", branch = "main", subdir = "pool-tls" } }
 MANIFEST
 cd "$scratch/app"
-CWANG=0 HOME="$scratch/home" GIT_CONFIG_NOSYSTEM=1 "$compiler" get . --install pool_tls --commit "$pin" --reachable
-python3 -B -c 'import sys,tomllib; d=tomllib.load(open("wang.lock","rb")); rows={r["name"]:r for r in d["packages"]}; assert d["version"]==3 and set(rows)=={"pg","pg_tls","pool","pool_tls"} and rows["pg_tls"]["subdir"]=="tls" and rows["pool"]["subdir"]=="pool" and rows["pool_tls"]["subdir"]=="pool-tls" and all(r["commit"]==sys.argv[1] and r["git"]=="https://github.com/neko233-com/wang-pg" for r in rows.values()); print("exact cold same-snapshot pg+pool+tls+pool-tls v3 lock",sys.argv[1])' "$pin"
+CWANG=0 HOME="$scratch/home" GIT_CONFIG_NOSYSTEM=1 "$compiler" get . --install PgPoolTls --commit "$pin" --reachable
+python3 -B -c 'import sys,tomllib; d=tomllib.load(open("wang.lock","rb")); rows={r["name"]:r for r in d["packages"]}; assert d["version"]==3 and set(rows)=={"Pg","PgTls","PgPool","PgPoolTls"} and rows["PgTls"]["subdir"]=="tls" and rows["PgPool"]["subdir"]=="pool" and rows["PgPoolTls"]["subdir"]=="pool-tls" and all(r["commit"]==sys.argv[1] and r["git"]=="https://github.com/neko233-com/wang-pg" for r in rows.values()); print("exact cold same-snapshot pg+pool+tls+pool-tls v3 lock",sys.argv[1])' "$pin"
 lock_before=$(shasum -a256 wang.lock | cut -d' ' -f1);export GIT_ALLOW_PROTOCOL=none
 env -i CWANG=0 PATH="$scratch/git-only" HOME="$scratch/home" WANG_HOME="$scratch/cache" GIT_ALLOW_PROTOCOL=none GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 "$compiler" check . --ownership
 env -i CWANG=0 PATH="$scratch/git-only" HOME="$scratch/home" WANG_HOME="$scratch/cache" GIT_ALLOW_PROTOCOL=none GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 "$compiler" build-bin . --backend native --no-plugins --target x86_64-unknown-linux-musl -o "$scratch/run"

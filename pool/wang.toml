@@ -5,4 +5,4 @@ entry = "src/Lib.wang"
 description = "Opt-in bounded single-owner local SCRAM PostgreSQL session pool"
 
 [dependencies]
-pg = { git = "https://github.com/neko233-com/wang-pg", branch = "main" }
+Pg = { git = "https://github.com/neko233-com/wang-pg", branch = "main" }

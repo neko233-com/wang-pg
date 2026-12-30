@@ -5,4 +5,4 @@ entry = "src/Lib.wang"
 description = "Optional verified native Linux x64 PostgreSQL TLS1.3 SSLRequest and SCRAM transport"
 
 [dependencies]
-pg = { git = "https://github.com/neko233-com/wang-pg", branch = "main" }
+Pg = { git = "https://github.com/neko233-com/wang-pg", branch = "main" }

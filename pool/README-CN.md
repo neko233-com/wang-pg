@@ -31,3 +31,5 @@ Git禁止后普通严格5/206/33，嵌套安装测试列表1、VM/native各1/1�
 锁不变。pool/RunColdPool.sh，独立于真实数据库验收。
 
 当前已验证桌面 Wang：显式 Crypto.SecureRandomBytes(32) 生成独立池标识、24字节新鲜 nonce，检查 Result 后 Crypto.HexEncode。熵失败不派发，不回退或隐藏重试。
+
+Canonical source migration checked under CWANG=0 strict19f primary local root/child graph; historical live DB/native receipts are version-bound, not current peer qualification.

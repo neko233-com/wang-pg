@@ -5,6 +5,6 @@ entry = "src/Lib.wang"
 description = "Optional verified native TLS PostgreSQL bounded single-owner session pool"
 
 [dependencies]
-pg = { git = "https://github.com/neko233-com/wang-pg", branch = "main" }
-pool = { git_package = { origin = "https://github.com/neko233-com/wang-pg", branch = "main", subdir = "pool" } }
-pg_tls = { git_package = { origin = "https://github.com/neko233-com/wang-pg", branch = "main", subdir = "tls" } }
+Pg = { git = "https://github.com/neko233-com/wang-pg", branch = "main" }
+PgPool = { git_package = { origin = "https://github.com/neko233-com/wang-pg", branch = "main", subdir = "pool" } }
+PgTls = { git_package = { origin = "https://github.com/neko233-com/wang-pg", branch = "main", subdir = "tls" } }

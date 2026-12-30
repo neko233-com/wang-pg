@@ -1,4 +1,4 @@
-import "../src/lib.wang" as pg;
+import "../src/Lib.wang" as Pg;
 fn Hex(value:int64,width:int32) -> string {
     const digits="0123456789abcdef"; var out=""; var n=value;
     for i in 0..width { const b=n%256; out=digits.Substr((b/16) as int32,1)+digits.Substr((b%16) as int32,1)+out; n=n/256; }
@@ -11,34 +11,34 @@ fn Column(name:string,oid:int32,width:int32,format:int32) -> string {
 fn Frame(kind:string,body:string) -> string { return kind+Hex(body.Len()/2+4,4)+body; }
 @Test
 fn ExplicitBinaryOidBindAndExactTypedRows() {
-    var parameters:List<pg.BinaryParameter> = List.New();
-    parameters.Push(pg.Int16Parameter(-32768)); parameters.Push(pg.Int32Parameter(-2147483648)); parameters.Push(pg.Int64Parameter(-9223372036854775807-1)); parameters.Push(pg.BoolParameter(true));
-    parameters.Push(pg.BinaryTextParameter("茶")); parameters.Push(pg.BytesParameter(Crypto.HexDecodeBytes("00ff"))); parameters.Push(pg.BinaryNullParameter(25));
-    const query=pg.ExtendedBinaryQuery("SELECT $1,$2,$3,$4,$5,$6,$7",parameters);
+    var parameters:List<Pg.BinaryParameter> = List.New();
+    parameters.Push(Pg.Int16Parameter(-32768)); parameters.Push(Pg.Int32Parameter(-2147483648)); parameters.Push(Pg.Int64Parameter(-9223372036854775807-1)); parameters.Push(Pg.BoolParameter(true));
+    parameters.Push(Pg.BinaryTextParameter("茶")); parameters.Push(Pg.BytesParameter(Crypto.HexDecodeBytes("00ff"))); parameters.Push(Pg.BinaryNullParameter(25));
+    const query=Pg.ExtendedBinaryQuery("SELECT $1,$2,$3,$4,$5,$6,$7",parameters);
     Assert(query.Ok); Assert(query.Parse.EndsWith("000700000015000000170000001400000010000000190000001100000019"));
     Assert(query.Bind.EndsWith("00000001000100070000000280000000000480000000000000088000000000000000000000010100000003e88cb60000000200ffffffffff00010001"));
-    Assert(!pg.ExtendedBinaryQuery("SELECT $1",[pg.Int16Parameter(32768)]).Ok);
-    Assert(!pg.ExtendedBinaryQuery("SELECT $1",[pg.Int32Parameter(2147483648)]).Ok);
-    Assert(!pg.ExtendedBinaryQuery("SELECT $1",[pg.BinaryNullParameter(1007)]).Ok);
+    Assert(!Pg.ExtendedBinaryQuery("SELECT $1",[Pg.Int16Parameter(32768)]).Ok);
+    Assert(!Pg.ExtendedBinaryQuery("SELECT $1",[Pg.Int32Parameter(2147483648)]).Ok);
+    Assert(!Pg.ExtendedBinaryQuery("SELECT $1",[Pg.BinaryNullParameter(1007)]).Ok);
     const metadata="0008"+Column("a",21,2,1)+Column("b",23,4,1)+Column("c",20,8,1)+Column("flag",16,1,1)+Column("s",25,-1,1)+Column("raw",17,-1,1)+Column("empty",1043,-1,1)+Column("null",25,-1,1);
-    const description=pg.DecodeBinaryDescription(Crypto.HexDecodeBytes(metadata),8);
+    const description=Pg.DecodeBinaryDescription(Crypto.HexDecodeBytes(metadata),8);
     Assert(description.Ok); AssertEq(description.Columns.Len(),8);
-    const row=pg.DecodeBinaryRow(Crypto.HexDecodeBytes("00080000000280000000000480000000000000088000000000000000000000010100000003e88cb60000000200ff00000000ffffffff"),description.Columns);
+    const row=Pg.DecodeBinaryRow(Crypto.HexDecodeBytes("00080000000280000000000480000000000000088000000000000000000000010100000003e88cb60000000200ff00000000ffffffff"),description.Columns);
     Assert(row.Ok); AssertEq(row.Values.Get(0).Integer,-32768); AssertEq(row.Values.Get(1).Integer,-2147483648); AssertEq(row.Values.Get(2).Integer,-9223372036854775807-1); Assert(row.Values.Get(3).Boolean);
     AssertEq(row.Values.Get(4).Text,"茶"); AssertEq(Crypto.HexEncode(row.Values.Get(5).Data),"00ff"); AssertEq(row.Values.Get(6).Kind,"string"); AssertEq(row.Values.Get(6).Text,""); AssertEq(row.Values.Get(7).Kind,"null");
 }
 @Test
 fn BinaryDecodeRejectsUnknownOidWrongFormatAndMalformedRows() {
-    for oid in [1114,1184,2950,1007] { Assert(!pg.DecodeBinaryDescription(Crypto.HexDecodeBytes("0001"+Column("x",oid,-1,1)),4).Ok); }
-    Assert(!pg.DecodeBinaryDescription(Crypto.HexDecodeBytes("0001"+Column("x",16,1,0)),4).Ok);
-    Assert(!pg.DecodeBinaryDescription(Crypto.HexDecodeBytes("0001"+Column("x",16,2,1)),4).Ok);
-    const description=pg.DecodeBinaryDescription(Crypto.HexDecodeBytes("0001"+Column("x",16,1,1)),4);
+    for oid in [1114,1184,2950,1007] { Assert(!Pg.DecodeBinaryDescription(Crypto.HexDecodeBytes("0001"+Column("x",oid,-1,1)),4).Ok); }
+    Assert(!Pg.DecodeBinaryDescription(Crypto.HexDecodeBytes("0001"+Column("x",16,1,0)),4).Ok);
+    Assert(!Pg.DecodeBinaryDescription(Crypto.HexDecodeBytes("0001"+Column("x",16,2,1)),4).Ok);
+    const description=Pg.DecodeBinaryDescription(Crypto.HexDecodeBytes("0001"+Column("x",16,1,1)),4);
     for invalid in ["","0000","0001fffffffe","00010000000102","0001000000020001","000100000001","0001000000010000"] {
-        const row=pg.DecodeBinaryRow(Crypto.HexDecodeBytes(invalid),description.Columns); Assert(!row.Ok && row.Values.Len()==0);
+        const row=Pg.DecodeBinaryRow(Crypto.HexDecodeBytes(invalid),description.Columns); Assert(!row.Ok && row.Values.Len()==0);
     }
-    const text=pg.DecodeBinaryDescription(Crypto.HexDecodeBytes("0001"+Column("x",25,-1,1)),4);
-    Assert(!pg.DecodeBinaryRow(Crypto.HexDecodeBytes("000100000001ff"),text.Columns).Ok);
-    Assert(!pg.DecodeBinaryRow(Crypto.HexDecodeBytes("00010000000100"),text.Columns).Ok);
+    const text=Pg.DecodeBinaryDescription(Crypto.HexDecodeBytes("0001"+Column("x",25,-1,1)),4);
+    Assert(!Pg.DecodeBinaryRow(Crypto.HexDecodeBytes("000100000001ff"),text.Columns).Ok);
+    Assert(!Pg.DecodeBinaryRow(Crypto.HexDecodeBytes("00010000000100"),text.Columns).Ok);
 }
 fn Exact(socket:int64,count:int32) -> string {
     const data=Bytes.New(count); var used:int32=0;
@@ -51,18 +51,18 @@ fn Peer(address:Channel<string>,done:Channel<int>,mode:int32) {
     while (socket==-1 && Time.NowUs()<deadline) { Time.SleepMs(1); socket=Net.TcpAccept(listener); }
     if (socket<=0) { Net.Close(listener); done.Send(0); return; }
     Net.TcpSetNonblocking(socket,false); Net.SetTimeout(socket,2000);
-    const start=pg.StartupMessage("test","game"); if (Exact(socket,start.Len()/2)!=start) { Net.Close(socket); Net.Close(listener); done.Send(0); return; }
+    const start=Pg.StartupMessage("test","game"); if (Exact(socket,start.Len()/2)!=start) { Net.Close(socket); Net.Close(listener); done.Send(0); return; }
     var status=Frame("53",Crypto.HexEncode("client_encoding")+"00"+Crypto.HexEncode("UTF8")+"00"); if (mode==9) { status=""; }
-    Net.TcpSendHex(socket,"520000000800000000"+status+pg.ReadyForQuery());
+    Net.TcpSendHex(socket,"520000000800000000"+status+Pg.ReadyForQuery());
     if (mode==9) {
         const terminate=Exact(socket,5);
-        Net.Close(socket); Net.Close(listener); if (terminate==pg.TerminateMessage()) { done.Send(1); } else { done.Send(0); } return;
+        Net.Close(socket); Net.Close(listener); if (terminate==Pg.TerminateMessage()) { done.Send(1); } else { done.Send(0); } return;
     }
-    const query=pg.ExtendedBinaryQuery("SELECT $1",[pg.Int32Parameter(7)]);
+    const query=Pg.ExtendedBinaryQuery("SELECT $1",[Pg.Int32Parameter(7)]);
     const expected=query.Parse+query.Bind+query.Describe+query.Execute+query.Sync;
     if (Exact(socket,expected.Len()/2)!=expected) { Net.Close(socket); Net.Close(listener); done.Send(0); return; }
-    if (mode==3) { Net.TcpSendHex(socket,pg.ReadyForQuery()); }
-    else if (mode==4) { Net.TcpSendHex(socket,Frame("45","43"+Crypto.HexEncode("23505")+"004d"+Crypto.HexEncode("synthetic secret detail")+"0000")+pg.ReadyForQuery()); }
+    if (mode==3) { Net.TcpSendHex(socket,Pg.ReadyForQuery()); }
+    else if (mode==4) { Net.TcpSendHex(socket,Frame("45","43"+Crypto.HexEncode("23505")+"004d"+Crypto.HexEncode("synthetic secret detail")+"0000")+Pg.ReadyForQuery()); }
     else if (mode==7) { Net.TcpSendHex(socket,"4e00000100"); }
     else if (mode==8) { Net.TcpSendHex(socket,Frame("53",Crypto.HexEncode("client_encoding")+"00"+Crypto.HexEncode("LATIN1")+"00")); }
     else {
@@ -72,9 +72,9 @@ fn Peer(address:Channel<string>,done:Channel<int>,mode:int32) {
         if (mode==2) { Net.TcpSendHex(socket,Frame("44","0001000000040000")); }
         else if (mode==10) { Net.TcpSendHex(socket,"440000000a00"); Time.SleepMs(220); }
         else if (mode==5) { Net.TcpSendHex(socket,Frame("44","00010000000400000007")+Frame("44","00010000000400000008")); }
-        else if (mode==0) { Net.TcpSendHex(socket,Frame("44","00010000000400000007")+pg.CommandComplete("SELECT 1")+pg.ReadyForQuery()); }
+        else if (mode==0) { Net.TcpSendHex(socket,Frame("44","00010000000400000007")+Pg.CommandComplete("SELECT 1")+Pg.ReadyForQuery()); }
     }
-    if (mode==0 || mode==4) { if (Exact(socket,5)!=pg.TerminateMessage()) { Net.Close(socket); Net.Close(listener); done.Send(0); return; } }
+    if (mode==0 || mode==4) { if (Exact(socket,5)!=Pg.TerminateMessage()) { Net.Close(socket); Net.Close(listener); done.Send(0); return; } }
     Net.Close(socket); Net.Close(listener); done.Send(1);
 }
 @Test
@@ -82,15 +82,15 @@ fn BinaryQueryBoundedStateMachineNoPartialOrReplay() {
     for mode in [0,1,2,3,4,5,6,7,8,9,10] {
         const addr:Channel<string> = Channel.Create(1); const done:Channel<int> = Channel.Create(1);
         wang func Peer(addr,done,mode);
-        const session=pg.ConnectLocalTrust(addr.Receive(),"test","game",100);
+        const session=Pg.ConnectLocalTrust(addr.Receive(),"test","game",100);
         Assert(session.Connected);
-        const result=pg.ExecuteBinary(session,"SELECT $1",[pg.Int32Parameter(7)],4,1,128);
-        if (mode==0) { Assert(result.Ok && result.Ready && !result.UnknownOutcome); AssertEq(result.Rows.Get(0).Get(0).Integer,7); pg.CloseSession(session); }
-        else if (mode==4) { Assert(!result.Ok && result.Ready && !result.UnknownOutcome && session.Connected); AssertEq(result.SqlState,"23505"); AssertEq(result.Error,"server_error"); pg.CloseSession(session); }
-        else if (mode==9) { Assert(!result.Ok && !result.UnknownOutcome && session.Connected); AssertEq(result.Error,"utf8_client_encoding_required"); pg.CloseSession(session); }
+        const result=Pg.ExecuteBinary(session,"SELECT $1",[Pg.Int32Parameter(7)],4,1,128);
+        if (mode==0) { Assert(result.Ok && result.Ready && !result.UnknownOutcome); AssertEq(result.Rows.Get(0).Get(0).Integer,7); Pg.CloseSession(session); }
+        else if (mode==4) { Assert(!result.Ok && result.Ready && !result.UnknownOutcome && session.Connected); AssertEq(result.SqlState,"23505"); AssertEq(result.Error,"server_error"); Pg.CloseSession(session); }
+        else if (mode==9) { Assert(!result.Ok && !result.UnknownOutcome && session.Connected); AssertEq(result.Error,"utf8_client_encoding_required"); Pg.CloseSession(session); }
         else {
             Assert(!result.Ok && result.UnknownOutcome && !session.Connected && result.Rows.Len()==0 && result.Columns.Len()==0);
-            Assert(!pg.ExecuteBinary(session,"SELECT $1",[pg.Int32Parameter(7)],4,1,128).Ok);
+            Assert(!Pg.ExecuteBinary(session,"SELECT $1",[Pg.Int32Parameter(7)],4,1,128).Ok);
         }
         AssertEq(done.Receive(),1);
     }

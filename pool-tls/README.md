@@ -2,19 +2,19 @@
 
 Optional verified native Linux x64 TLS1.3 SCRAM PostgreSQL pool, sharing the
 same lease/reset/transaction engine with `pool` (which stays TLS-free).
-Returns the existing operation-only `pool.Pool`; no raw Session, connector,
+Returns the existing operation-only `PgPool.Pool`; no raw Session, connector,
 engine, credentials, trust bytes or lease identity are exported. Private
 wrapper owns an independent DER snapshot before the first admission.
 
 ```wang
-import pool_tls;
-import pg;
-const p=pool_tls.NewTlsScramPool("127.0.0.1:5432","db.example.com",caDer,
+import PgPoolTls;
+import Pg;
+const p=PgPoolTls.NewTlsScramPool("127.0.0.1:5432","db.example.com",caDer,
     user,database,password,identitySeed,4,2000,30000);
 const lease=p.Acquire(nonce);
 if(lease.Ok){
     const result=p.ExecuteBinary(lease,"SELECT price FROM items WHERE id=$1",
-        [pg.Int64Parameter(7)],4,4,65536);
+        [Pg.Int64Parameter(7)],4,4,65536);
     if(result.Ok){ /* read typed rows */ }
     p.Release(lease);
 }
@@ -40,7 +40,7 @@ Single-owner, trusted SQL/typed parameters, no multi-thread or HA claim.
 
 Install an exact application v3 snapshot with four same-repo rows: root
 `pg`, `pool` member `pool`, `pg_tls` member `tls`, and `pool_tls` member
-`pool-tls`. `wang get . --install pool_tls --commit <reviewed pin> --reachable`
+`pool-tls`. `wang get . --install PgPoolTls --commit <reviewed pin> --reachable`
 with all four declarations (see `scripts/RunNativeGate.sh`). Root and other
 children are not dependent on this package. Native x86_64-linux-musl only,
 explicit compatible `WANG_TLS_STATIC_ARCHIVE` and `WANG_TLS_UNWIND_ARCHIVE`;
@@ -101,3 +101,5 @@ sessions, owned cleanup. No performance, general production, other-platform,
 user DB or separate direct binary-query suite rerun claim. Current native
 proof scripts reject unset/1/external archive before work; direct TLS script
 policy/syntax checked but standalone actual intentionally not repeated.
+
+Canonical source migration checked under CWANG=0 strict19f primary local root/child graph; historical live DB/native receipts are version-bound, not current peer qualification.

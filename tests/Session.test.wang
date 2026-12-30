@@ -1,4 +1,4 @@
-import "../src/lib.wang" as pg;
+import "../src/Lib.wang" as Pg;
 
 fn ReadExact(socket: int64, count: int32) -> string {
     var result = "";
@@ -29,13 +29,13 @@ fn Fixture(address: Channel<string>, captured: Channel<string>, done: Channel<in
     address.Send(Net.LocalAddr(listener));
     var socket = Net.TcpAccept(listener);
     Net.SetTimeout(socket, 2000);
-    var startup = ReadExact(socket, pg.StartupMessage("test", "game").Len() / 2);
+    var startup = ReadExact(socket, Pg.StartupMessage("test", "game").Len() / 2);
     if (mode == 1) {
         Net.TcpSendHex(socket, "520000000800000003"); // cleartext password requested
         captured.Send(startup);
     } else {
         // AuthenticationOk, ParameterStatus(client_encoding, UTF8), BackendKeyData, Ready.
-        Net.TcpSendHex(socket, "520000000800000000" + "5300000019636c69656e745f656e636f64696e67005554463800" + "4b0000000c0000000100000002" + pg.ReadyForQuery());
+        Net.TcpSendHex(socket, "520000000800000000" + "5300000019636c69656e745f656e636f64696e67005554463800" + "4b0000000c0000000100000002" + Pg.ReadyForQuery());
         var requests = "";
         var i: int32 = 0;
         while (i < 5) { requests += ReadClientFrame(socket); i += 1; }
@@ -44,7 +44,7 @@ fn Fixture(address: Channel<string>, captured: Channel<string>, done: Channel<in
         columns.Push("value");
         var values: List<string> = List.New();
         values.Push("x");
-        Net.TcpSendHex(socket, "3100000004" + "3200000004" + pg.RowDescription(columns) + pg.DataRow(values) + pg.CommandComplete("SELECT 1") + pg.ReadyForQuery());
+        Net.TcpSendHex(socket, "3100000004" + "3200000004" + Pg.RowDescription(columns) + Pg.DataRow(values) + Pg.CommandComplete("SELECT 1") + Pg.ReadyForQuery());
         ReadClientFrame(socket); // Terminate
     }
     Net.Close(socket);
@@ -57,14 +57,14 @@ fn LocalTrustSessionExecutesParameterizedQuery() {
     var capture: Channel<string> = Channel.Create(1);
     var done: Channel<int> = Channel.Create(1);
     wang func Fixture(address, capture, done, 0);
-    var session = pg.ConnectLocalTrust(address.Receive(), "test", "game", 2000);
+    var session = Pg.ConnectLocalTrust(address.Receive(), "test", "game", 2000);
     Assert(session.Connected);
-    var parameters: List<pg.QueryParameter> = List.New();
-    parameters.Push(pg.TextParameter("x"));
-    var result = pg.ExecuteParameterized(session, "SELECT $1", parameters);
-    pg.CloseSession(session);
-    var expected = pg.ExtendedQuery("SELECT $1", parameters);
-    AssertEq(capture.Receive(), pg.StartupMessage("test", "game") + expected.Parse + expected.Bind + expected.Describe + expected.Execute + expected.Sync);
+    var parameters: List<Pg.QueryParameter> = List.New();
+    parameters.Push(Pg.TextParameter("x"));
+    var result = Pg.ExecuteParameterized(session, "SELECT $1", parameters);
+    Pg.CloseSession(session);
+    var expected = Pg.ExtendedQuery("SELECT $1", parameters);
+    AssertEq(capture.Receive(), Pg.StartupMessage("test", "game") + expected.Parse + expected.Bind + expected.Describe + expected.Execute + expected.Sync);
     AssertEq(done.Receive(), 1);
     Assert(result.Ok && result.Ready);
     AssertEq(result.Rows.Get(0).Get(0), "x");
@@ -72,15 +72,15 @@ fn LocalTrustSessionExecutesParameterizedQuery() {
 }
 @Test
 fn LocalTrustRejectsAuthenticationAndRemoteAddress() {
-    Assert(!pg.ConnectLocalTrust("example.com:5432", "test", "game", 2000).Connected);
+    Assert(!Pg.ConnectLocalTrust("example.com:5432", "test", "game", 2000).Connected);
     var address: Channel<string> = Channel.Create(1);
     var capture: Channel<string> = Channel.Create(1);
     var done: Channel<int> = Channel.Create(1);
     wang func Fixture(address, capture, done, 1);
-    var session = pg.ConnectLocalTrust(address.Receive(), "test", "game", 2000);
+    var session = Pg.ConnectLocalTrust(address.Receive(), "test", "game", 2000);
     Assert(!session.Connected);
     AssertEq(session.Error, "unsupported_authentication");
-    AssertEq(capture.Receive(), pg.StartupMessage("test", "game"));
+    AssertEq(capture.Receive(), Pg.StartupMessage("test", "game"));
     AssertEq(done.Receive(), 1);
 }
 
@@ -95,7 +95,7 @@ fn ScramFixture(address: Channel<string>, done: Channel<int>, mode: int32) {
     address.Send(Net.LocalAddr(listener));
     var peer = Net.TcpAccept(listener);
     Net.SetTimeout(peer, 2000);
-    ReadExact(peer, pg.StartupMessage("test", "game").Len()/2);
+    ReadExact(peer, Pg.StartupMessage("test", "game").Len()/2);
     if (mode == 0) {
         // Direct AuthenticationOk must never downgrade a requested SCRAM login.
         Net.TcpSendHex(peer, "520000000800000000");
@@ -131,7 +131,7 @@ fn LocalScramRejectsDowngradeAndInvalidProof() {
         var address: Channel<string> = Channel.Create(1);
         var done: Channel<int> = Channel.Create(1);
         wang func ScramFixture(address,done,mode);
-        var session = pg.ConnectLocalScram(address.Receive(),"test","game","synthetic-fixture-password",nonce,2000);
+        var session = Pg.ConnectLocalScram(address.Receive(),"test","game","synthetic-fixture-password",nonce,2000);
         Assert(!session.Connected);
         if (mode == 0 || mode == 1) { AssertEq(session.Error,"unsupported_or_out_of_order_authentication"); }
         else if (mode == 2) { AssertEq(session.Error,"invalid_server_nonce"); }
@@ -142,9 +142,9 @@ fn LocalScramRejectsDowngradeAndInvalidProof() {
 
 @Test
 fn LocalScramValidatesOptionsBeforeConnecting() {
-    AssertEq(pg.ConnectLocalScram("127.0.0.1:1","test","game","pw","short",100).Error,"invalid_scram_options");
-    AssertEq(pg.ConnectLocalScram("example.com:5432","test","game","pw","1234567890abcdefghijklmn",100).Error,"invalid_local_connection_options");
-    AssertEq(pg.ConnectLocalScram("127.0.0.1:1","test","game","茶","1234567890abcdefghijklmn",100).Error,"invalid_scram_options");
+    AssertEq(Pg.ConnectLocalScram("127.0.0.1:1","test","game","pw","short",100).Error,"invalid_scram_options");
+    AssertEq(Pg.ConnectLocalScram("example.com:5432","test","game","pw","1234567890abcdefghijklmn",100).Error,"invalid_local_connection_options");
+    AssertEq(Pg.ConnectLocalScram("127.0.0.1:1","test","game","茶","1234567890abcdefghijklmn",100).Error,"invalid_scram_options");
 }
 
 fn DeadlineFixture(address: Channel<string>, observed: Channel<int>, mode: int32) {
@@ -152,13 +152,13 @@ fn DeadlineFixture(address: Channel<string>, observed: Channel<int>, mode: int32
     address.Send(Net.LocalAddr(listener));
     var peer = Net.TcpAccept(listener);
     Net.SetTimeout(peer,2000);
-    ReadExact(peer,pg.StartupMessage("test","game").Len()/2);
+    ReadExact(peer,Pg.StartupMessage("test","game").Len()/2);
     if (mode == 0) {
         Net.TcpSendHex(peer,"52000000"); // stalled partial startup header
         AssertEq(ReadClientFrame(peer).Len(),0);
         observed.Send(0);
     } else {
-        Net.TcpSendHex(peer,"520000000800000000"+pg.ReadyForQuery());
+        Net.TcpSendHex(peer,"520000000800000000"+Pg.ReadyForQuery());
         var count: int32 = 0;
         for i in 0..5 {
             if (ReadClientFrame(peer) != "") { count += 1; }
@@ -166,7 +166,7 @@ fn DeadlineFixture(address: Channel<string>, observed: Channel<int>, mode: int32
         if (mode == 1) {
             Net.TcpSendHex(peer,"3100000004"+"320000"); // partial BindComplete
         } else {
-            Net.TcpSendHex(peer,pg.ReadyForQuery()); // no CommandComplete
+            Net.TcpSendHex(peer,Pg.ReadyForQuery()); // no CommandComplete
         }
         AssertEq(ReadClientFrame(peer).Len(),0); // no retransmit or Terminate on uncertain outcome
         observed.Send(count);
@@ -182,24 +182,24 @@ fn StartupAndQueryShareAbsoluteDeadlines() {
         wang func DeadlineFixture(address,observed,mode);
         var location = address.Receive();
         var started = Time.NowUs();
-        var session = pg.ConnectLocalTrust(location,"test","game",100);
+        var session = Pg.ConnectLocalTrust(location,"test","game",100);
         if (mode == 0) {
             Assert(!session.Connected); AssertEq(session.Error,"timeout");
             Assert(Time.NowUs()-started >= 80000 && Time.NowUs()-started < 2000000);
             AssertEq(observed.Receive(),0);
         } else {
             Assert(session.Connected);
-            var rejected = pg.ExecuteParameterized(session,"SELECT 1\u{0000}",List.New());
+            var rejected = Pg.ExecuteParameterized(session,"SELECT 1\u{0000}",List.New());
             Assert(!rejected.Ok); Assert(!rejected.UnknownOutcome); Assert(session.Connected);
             started = Time.NowUs();
-            var result = pg.ExecuteParameterized(session,"INSERT INTO t VALUES ($1)",[pg.TextParameter("x")]);
+            var result = Pg.ExecuteParameterized(session,"INSERT INTO t VALUES ($1)",[Pg.TextParameter("x")]);
             Assert(!result.Ok); Assert(!result.Ready); Assert(result.UnknownOutcome);
             AssertEq(result.Rows.Len(),0); Assert(!session.Connected);
             if (mode == 1) {
                 AssertEq(result.Error,"timeout");
                 Assert(Time.NowUs()-started >= 80000 && Time.NowUs()-started < 2000000);
             } else { AssertEq(result.Error,"missing_command_completion"); }
-            Assert(!pg.ExecuteParameterized(session,"SELECT 1",List.New()).UnknownOutcome);
+            Assert(!Pg.ExecuteParameterized(session,"SELECT 1",List.New()).UnknownOutcome);
             AssertEq(observed.Receive(),5);
         }
     }

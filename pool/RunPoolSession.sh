@@ -4,9 +4,9 @@ umask 077
 cd "$(dirname "$0")/.."; compiler="${WANG_GATE_COMPILER:-wang}"; scratch=$(mktemp -d /tmp/wang-pg-pool-live.XXXXXX); cid=""
 cleanup(){ if [[ -n "$cid" ]] && [[ $(docker --context kiri inspect --format '{{index .Config.Labels "wang.fixture"}}' "$cid" 2>/dev/null || true) == pg-pool-fixture ]]; then docker --context kiri stop --time 3 "$cid" >/dev/null 2>&1 || true; fi; rm -rf -- "$scratch"; }
 trap cleanup EXIT HUP INT TERM
-cp src/lib.wang "$scratch/Pg.wang"
-sed 's/^import pg;/import "Pg.wang" as pg;/' pool/src/Lib.wang > "$scratch/Pool.wang"
-sed -e 's/^import pg;/import "Pg.wang" as pg;/' -e 's/^import pool;/import "Pool.wang" as pool;/' pool/integration/PoolSession.wang > "$scratch/Main.wang"
+cp src/Lib.wang "$scratch/Pg.wang"
+sed 's/^import Pg;/import "Pg.wang" as Pg;/' pool/src/Lib.wang > "$scratch/Pool.wang"
+sed -e 's/^import Pg;/import "Pg.wang" as Pg;/' -e 's/^import PgPool;/import "Pool.wang" as PgPool;/' pool/integration/PoolSession.wang > "$scratch/Main.wang"
 "$compiler" check "$scratch/Main.wang" --ownership
 "$compiler" build-bin "$scratch/Main.wang" --no-plugins -o "$scratch/native"
 secret=$(openssl rand -hex 24)

@@ -1,40 +1,40 @@
-import "../src/lib.wang" as pg;
+import "../src/Lib.wang" as Pg;
 
-import "SessionFixturePort.wang" as fixture;
+import "SessionFixturePort.wang" as Fixture;
 
 @Test
 fn LocalPostgresParameterizedTransactions() {
     // Dedicated ephemeral PostgreSQL fixture only. Temp table vanishes at close.
-    var session = pg.ConnectLocalTrust("127.0.0.1:" + fixture.Port(), "postgres", "wang", 2000);
+    var session = Pg.ConnectLocalTrust("127.0.0.1:" + Fixture.Port(), "postgres", "wang", 2000);
     Assert(session.Connected);
     AssertEq(session.ReadyState, "idle");
-    Assert(!pg.CommitTransaction(session).Ok);
-    Assert(pg.ExecuteParameterized(session, "CREATE TEMP TABLE wang_session_test(id INT PRIMARY KEY, name TEXT)", List.New()).Ok);
-    Assert(pg.BeginTransaction(session).Ok);
-    Assert(!pg.BeginTransaction(session).Ok);
-    var parameters: List<pg.QueryParameter> = List.New();
-    parameters.Push(pg.TextParameter("1"));
-    parameters.Push(pg.TextParameter("王'; DROP TABLE wang_session_test;--"));
-    Assert(pg.ExecuteParameterized(session, "INSERT INTO wang_session_test VALUES ($1,$2)", parameters).Ok);
-    var selected = pg.ExecuteParameterized(session, "SELECT name FROM wang_session_test WHERE id=$1", [pg.TextParameter("1")]);
+    Assert(!Pg.CommitTransaction(session).Ok);
+    Assert(Pg.ExecuteParameterized(session, "CREATE TEMP TABLE wang_session_test(id INT PRIMARY KEY, name TEXT)", List.New()).Ok);
+    Assert(Pg.BeginTransaction(session).Ok);
+    Assert(!Pg.BeginTransaction(session).Ok);
+    var parameters: List<Pg.QueryParameter> = List.New();
+    parameters.Push(Pg.TextParameter("1"));
+    parameters.Push(Pg.TextParameter("王'; DROP TABLE wang_session_test;--"));
+    Assert(Pg.ExecuteParameterized(session, "INSERT INTO wang_session_test VALUES ($1,$2)", parameters).Ok);
+    var selected = Pg.ExecuteParameterized(session, "SELECT name FROM wang_session_test WHERE id=$1", [Pg.TextParameter("1")]);
     Assert(selected.Ok);
     AssertEq(selected.Rows.Get(0).Get(0), "王'; DROP TABLE wang_session_test;--");
-    Assert(pg.RollbackTransaction(session).Ok);
+    Assert(Pg.RollbackTransaction(session).Ok);
     AssertEq(session.ReadyState, "idle");
-    var empty = pg.ExecuteParameterized(session, "SELECT count(*) FROM wang_session_test", List.New());
+    var empty = Pg.ExecuteParameterized(session, "SELECT count(*) FROM wang_session_test", List.New());
     Assert(empty.Ok && empty.Rows.Get(0).Get(0) == "0");
-    Assert(pg.BeginTransaction(session).Ok);
-    Assert(pg.ExecuteParameterized(session, "INSERT INTO wang_session_test VALUES ($1,$2)", parameters).Ok);
-    var duplicate = pg.ExecuteParameterized(session, "INSERT INTO wang_session_test VALUES ($1,$2)", parameters);
+    Assert(Pg.BeginTransaction(session).Ok);
+    Assert(Pg.ExecuteParameterized(session, "INSERT INTO wang_session_test VALUES ($1,$2)", parameters).Ok);
+    var duplicate = Pg.ExecuteParameterized(session, "INSERT INTO wang_session_test VALUES ($1,$2)", parameters);
     Assert(!duplicate.Ok && duplicate.Ready);
     AssertEq(session.ReadyState, "failed_transaction");
-    Assert(!pg.CommitTransaction(session).Ok);
-    Assert(pg.RollbackTransaction(session).Ok);
-    Assert(pg.BeginTransaction(session).Ok);
-    Assert(pg.ExecuteParameterized(session, "INSERT INTO wang_session_test VALUES ($1,$2)", parameters).Ok);
-    Assert(pg.CommitTransaction(session).Ok);
-    var committed = pg.ExecuteParameterized(session, "SELECT count(*) FROM wang_session_test", List.New());
+    Assert(!Pg.CommitTransaction(session).Ok);
+    Assert(Pg.RollbackTransaction(session).Ok);
+    Assert(Pg.BeginTransaction(session).Ok);
+    Assert(Pg.ExecuteParameterized(session, "INSERT INTO wang_session_test VALUES ($1,$2)", parameters).Ok);
+    Assert(Pg.CommitTransaction(session).Ok);
+    var committed = Pg.ExecuteParameterized(session, "SELECT count(*) FROM wang_session_test", List.New());
     Assert(committed.Ok && committed.Rows.Get(0).Get(0) == "1");
-    pg.CloseSession(session);
+    Pg.CloseSession(session);
     Assert(!session.Connected);
 }

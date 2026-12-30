@@ -12,12 +12,12 @@ authentication. No plaintext fallback.
 
 ```toml
 [dependencies]
-pg = { git = "https://github.com/neko233-com/wang-pg", branch = "main" }
-pg_tls = { git_package = { origin = "https://github.com/neko233-com/wang-pg", branch = "main", subdir = "tls" } }
+Pg = { git = "https://github.com/neko233-com/wang-pg", branch = "main" }
+PgTls = { git_package = { origin = "https://github.com/neko233-com/wang-pg", branch = "main", subdir = "tls" } }
 ```
 
 Install one child alias at an exact reviewed reachable commit:
-`wang get . --install pg_tls --commit <commit> --reachable`.
+`wang get . --install PgTls --commit <commit> --reachable`.
 Root and child must resolve one immutable same-origin application v3 lock;
 no child self-referential lock. Current official bundled provider is stock `CWANG=0` native
 `x86_64-unknown-linux-musl`, verified through the actual pool-tls application
@@ -29,15 +29,15 @@ below is historical; standalone direct fixture migrated but not rerun in
 this stock0 pass.
 
 ```wang
-import pg;
-import pg_tls;
-const session = pg_tls.ConnectTlsScram("127.0.0.1:5432", "db.example.com", caDer,
+import Pg;
+import PgTls;
+const session = PgTls.ConnectTlsScram("127.0.0.1:5432", "db.example.com", caDer,
     user, database, password, nonce, 2000);
 if (session.Connected) {
-    const result = pg.ExecuteBinary(session, "SELECT price FROM items WHERE id=$1",
-        [pg.Int64Parameter(7)], 4, 4, 65536);
+    const result = Pg.ExecuteBinary(session, "SELECT price FROM items WHERE id=$1",
+        [Pg.Int64Parameter(7)], 4, 4, 65536);
     if (result.Ok) { /* read exact typed result */ }
-    pg.CloseSession(session);
+    Pg.CloseSession(session);
 }
 ```
 
@@ -88,3 +88,5 @@ platform claim. The separate standalone `tls/scripts/RunNativeGate.sh` is
 now explicit stock0 with exact pin/Git-only PATH and policy preflight/syntax
 validated; its distinct direct integration suite was intentionally **not rerun**
 in this migration. Prior standalone actual receipts above historical.
+
+Canonical source migration checked under CWANG=0 strict19f primary local root/child graph; historical live DB/native receipts are version-bound, not current peer qualification.

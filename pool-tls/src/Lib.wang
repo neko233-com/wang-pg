@@ -1,47 +1,47 @@
 // Verified native TLS is an optional same-repository pool adapter.
-import pg;
-import pool;
-import pg_tls;
-import tlsraw;
-class tlsConnector implements pool.TrustedConnector {
+import Pg;
+import PgPool;
+import PgTls;
+import TlsRaw;
+class tlsConnector implements PgPool.TrustedConnector {
     private readonly address:string;
     private readonly trustedName:string;
     private readonly caDer:bytes;
     private readonly user:string;
     private readonly database:string;
     private readonly password:string;
-    fn Connect(nonce:string,timeoutMs:int32)->pg.Session {
-        return pg_tls.ConnectTlsScram(self.address,self.trustedName,self.caDer,self.user,self.database,self.password,nonce,timeoutMs);
+    fn Connect(nonce:string,timeoutMs:int32)->Pg.Session {
+        return PgTls.ConnectTlsScram(self.address,self.trustedName,self.caDer,self.user,self.database,self.password,nonce,timeoutMs);
     }
 }
-class tlsPool implements pool.Pool {
-    private readonly engine:pool.TrustedPoolEngine;
+class tlsPool implements PgPool.Pool {
+    private readonly engine:PgPool.TrustedPoolEngine;
     private readonly address:string;
     private readonly trustedName:string;
     private caDer:bytes;
     private readonly user:string;
     private readonly database:string;
     private password:string;
-    fn Acquire(nonce:string)->pool.Lease {
+    fn Acquire(nonce:string)->PgPool.Lease {
         return self.engine.AcquireWithConnector(nonce,new tlsConnector{address:self.address,trustedName:self.trustedName,caDer:self.caDer,user:self.user,database:self.database,password:self.password});
     }
-    fn IsActive(lease:pool.Lease)->bool{return self.engine.IsActive(lease);}
-    fn ReadyState(lease:pool.Lease)->string{return self.engine.ReadyState(lease);}
-    fn ExecuteBinary(lease:pool.Lease,sql:string,parameters:List<pg.BinaryParameter>,maxColumns:int32,maxRows:int32,maxReplyBytes:int32)->pg.BinaryTable{return self.engine.ExecuteBinary(lease,sql,parameters,maxColumns,maxRows,maxReplyBytes);}
-    fn Begin(lease:pool.Lease)->pg.Table{return self.engine.Begin(lease);}
-    fn Commit(lease:pool.Lease)->pg.Table{return self.engine.Commit(lease);}
-    fn Rollback(lease:pool.Lease)->pg.Table{return self.engine.Rollback(lease);}
-    fn Release(lease:pool.Lease)->pool.ReleaseResult{return self.engine.Release(lease);}
+    fn IsActive(lease:PgPool.Lease)->bool{return self.engine.IsActive(lease);}
+    fn ReadyState(lease:PgPool.Lease)->string{return self.engine.ReadyState(lease);}
+    fn ExecuteBinary(lease:PgPool.Lease,sql:string,parameters:List<Pg.BinaryParameter>,maxColumns:int32,maxRows:int32,maxReplyBytes:int32)->Pg.BinaryTable{return self.engine.ExecuteBinary(lease,sql,parameters,maxColumns,maxRows,maxReplyBytes);}
+    fn Begin(lease:PgPool.Lease)->Pg.Table{return self.engine.Begin(lease);}
+    fn Commit(lease:PgPool.Lease)->Pg.Table{return self.engine.Commit(lease);}
+    fn Rollback(lease:PgPool.Lease)->Pg.Table{return self.engine.Rollback(lease);}
+    fn Release(lease:PgPool.Lease)->PgPool.ReleaseResult{return self.engine.Release(lease);}
     fn Sweep()->int32{return self.engine.Sweep();}
-    fn Stats()->pool.PoolStats{return self.engine.Stats();}
+    fn Stats()->PgPool.PoolStats{return self.engine.Stats();}
     fn Close(){self.engine.Close();self.password="";self.caDer=Bytes.New(0);}
 }
 // Mandatory verified TLS1.3; trust inputs are independently validated and
 // snapshotted before acquiring a lease. No plaintext fallback.
-pub fn NewTlsScramPool(address:string,trustedName:string,caDer:bytes,user:string,database:string,password:string,identitySeed:string,capacity:int32,timeoutMs:int32,idleMs:int32)->pool.Pool {
-    const valid=tlsraw.ValidEndpoint(address)&&tlsraw.ValidName(trustedName)&&caDer.Len()>=1&&caDer.Len()<=16384&&pg.ValidScramOptions(user,database,password,"validation-only-00000000",timeoutMs);
+pub fn NewTlsScramPool(address:string,trustedName:string,caDer:bytes,user:string,database:string,password:string,identitySeed:string,capacity:int32,timeoutMs:int32,idleMs:int32)->PgPool.Pool {
+    const valid=TlsRaw.ValidEndpoint(address)&&TlsRaw.ValidName(trustedName)&&caDer.Len()>=1&&caDer.Len()<=16384&&Pg.ValidScramOptions(user,database,password,"validation-only-00000000",timeoutMs);
     var count:int32=0;if(valid){count=capacity;}
-    const engine=pool.NewTrustedPoolEngine(identitySeed,count,timeoutMs,idleMs);
+    const engine=PgPool.NewTrustedPoolEngine(identitySeed,count,timeoutMs,idleMs);
     var selectedAddress="";var selectedName="";var selectedUser="";var selectedDatabase="";var secret="";var trust=Bytes.New(0);
     if(!engine.Stats().Closed){selectedAddress=address;selectedName=trustedName;selectedUser=user;selectedDatabase=database;secret=password;trust=caDer.Slice(0,caDer.Len());}
     // Construct engine here with an owned call result; it is never borrowed

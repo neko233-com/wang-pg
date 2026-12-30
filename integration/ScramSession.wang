@@ -1,43 +1,43 @@
 // Disposable localhost PostgreSQL fixture only. Supply fresh synthetic
 // credentials and separately generated unpredictable nonces; do not log them.
-import "../src/lib.wang" as pg;
+import "../src/Lib.wang" as Pg;
 
 fn main() {
     var args = Os.Args();
     AssertEq(args.Len(),5);
     var address = "127.0.0.1:"+args.Get(0);
     var password = args.Get(1);
-    var trust = pg.ConnectLocalTrust(address,"postgres","wang",3000);
+    var trust = Pg.ConnectLocalTrust(address,"postgres","wang",3000);
     Assert(!trust.Connected); // fixture really requires authentication
-    var wrong = pg.ConnectLocalScram(address,"postgres","wang",password+"wrong",args.Get(2),3000);
+    var wrong = Pg.ConnectLocalScram(address,"postgres","wang",password+"wrong",args.Get(2),3000);
     Assert(!wrong.Connected);
-    var session = pg.ConnectLocalScram(address,"postgres","wang",password,args.Get(3),3000);
+    var session = Pg.ConnectLocalScram(address,"postgres","wang",password,args.Get(3),3000);
     if (!session.Connected) { Panic("SCRAM connection failed: "+session.Error); }
     AssertEq(session.ReadyState,"idle");
-    Assert(pg.ExecuteParameterized(session,"CREATE TEMP TABLE wang_scram_fixture(id INT PRIMARY KEY, name TEXT)",List.New()).Ok);
-    Assert(pg.BeginTransaction(session).Ok);
+    Assert(Pg.ExecuteParameterized(session,"CREATE TEMP TABLE wang_scram_fixture(id INT PRIMARY KEY, name TEXT)",List.New()).Ok);
+    Assert(Pg.BeginTransaction(session).Ok);
     var text = "王'; DROP TABLE wang_scram_fixture;--";
-    Assert(pg.ExecuteParameterized(session,"INSERT INTO wang_scram_fixture VALUES($1,$2)",[pg.TextParameter("1"),pg.TextParameter(text)]).Ok);
-    Assert(pg.RollbackTransaction(session).Ok);
-    var empty = pg.ExecuteParameterized(session,"SELECT count(*) FROM wang_scram_fixture",List.New());
+    Assert(Pg.ExecuteParameterized(session,"INSERT INTO wang_scram_fixture VALUES($1,$2)",[Pg.TextParameter("1"),Pg.TextParameter(text)]).Ok);
+    Assert(Pg.RollbackTransaction(session).Ok);
+    var empty = Pg.ExecuteParameterized(session,"SELECT count(*) FROM wang_scram_fixture",List.New());
     Assert(empty.Ok); AssertEq(empty.Rows.Get(0).Get(0),"0");
-    Assert(pg.BeginTransaction(session).Ok);
-    Assert(pg.ExecuteParameterized(session,"INSERT INTO wang_scram_fixture VALUES($1,$2)",[pg.TextParameter("1"),pg.TextParameter(text)]).Ok);
-    var duplicate = pg.ExecuteParameterized(session,"INSERT INTO wang_scram_fixture VALUES($1,$2)",[pg.TextParameter("1"),pg.TextParameter(text)]);
+    Assert(Pg.BeginTransaction(session).Ok);
+    Assert(Pg.ExecuteParameterized(session,"INSERT INTO wang_scram_fixture VALUES($1,$2)",[Pg.TextParameter("1"),Pg.TextParameter(text)]).Ok);
+    var duplicate = Pg.ExecuteParameterized(session,"INSERT INTO wang_scram_fixture VALUES($1,$2)",[Pg.TextParameter("1"),Pg.TextParameter(text)]);
     Assert(!duplicate.Ok); Assert(duplicate.Ready); Assert(!duplicate.UnknownOutcome);
     AssertEq(session.ReadyState,"failed_transaction");
-    Assert(pg.RollbackTransaction(session).Ok);
-    Assert(pg.BeginTransaction(session).Ok);
-    Assert(pg.ExecuteParameterized(session,"INSERT INTO wang_scram_fixture VALUES($1,$2)",[pg.TextParameter("1"),pg.TextParameter(text)]).Ok);
-    Assert(pg.CommitTransaction(session).Ok);
-    var data = pg.ExecuteParameterized(session,"SELECT name FROM wang_scram_fixture WHERE id=$1",[pg.TextParameter("1")]);
+    Assert(Pg.RollbackTransaction(session).Ok);
+    Assert(Pg.BeginTransaction(session).Ok);
+    Assert(Pg.ExecuteParameterized(session,"INSERT INTO wang_scram_fixture VALUES($1,$2)",[Pg.TextParameter("1"),Pg.TextParameter(text)]).Ok);
+    Assert(Pg.CommitTransaction(session).Ok);
+    var data = Pg.ExecuteParameterized(session,"SELECT name FROM wang_scram_fixture WHERE id=$1",[Pg.TextParameter("1")]);
     Assert(data.Ok); AssertEq(data.Rows.Get(0).Get(0),text);
-    pg.CloseSession(session);
+    Pg.CloseSession(session);
     Assert(!session.Connected);
-    var bounded = pg.ConnectLocalScram(address,"postgres","wang",password,args.Get(4),1000);
+    var bounded = Pg.ConnectLocalScram(address,"postgres","wang",password,args.Get(4),1000);
     Assert(bounded.Connected);
     var started = Time.NowUs();
-    var timeout = pg.ExecuteParameterized(bounded,"SELECT pg_sleep(3)",List.New());
+    var timeout = Pg.ExecuteParameterized(bounded,"SELECT pg_sleep(3)",List.New());
     var elapsed = Time.NowUs()-started;
     Assert(!timeout.Ok); Assert(timeout.UnknownOutcome); AssertEq(timeout.Error,"timeout");
     Assert(!bounded.Connected);

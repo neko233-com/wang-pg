@@ -3,7 +3,7 @@
 @Test
 fn GenerationExhaustionRefusesBeforeAnyConnection(){
     const slots:List<poolSlot> = List.New();
-    slots.Push(new poolSlot{session:pg.ClosedSession("",10),leased:false,generation:0,idleSinceUs:0});
+    slots.Push(new poolSlot{session:Pg.ClosedSession("",10),leased:false,generation:0,idleSinceUs:0});
     const p=new poolState{identity:"test",capacity:1,timeoutMs:10,idleMs:10,slots:slots,closed:false,error:"",generation:9223372036854775807};
     const exhausted=p.AcquireWithConnector("012345678901234567890123",new localConnector{address:"127.0.0.1:1",user:"user",database:"db",password:"secret"});Assert(!exhausted.Ok);AssertEq(exhausted.Error,"generation_exhausted");AssertEq(p.Stats().Empty,1);AssertEq(p.Stats().Leased,0);p.Close();
 }

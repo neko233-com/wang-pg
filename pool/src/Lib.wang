@@ -1,6 +1,6 @@
 // Single-owner bounded pool. Pool/Lease operations are the only public
 // capability; no Session, transport, slots, credentials or generation escape.
-import pg;
+import Pg;
 
 pub class PoolStats {
     readonly Capacity:int32; readonly Leased:int32; readonly Idle:int32;
@@ -18,10 +18,10 @@ pub interface Pool {
     fn Acquire(nonce:string)->Lease;
     fn IsActive(lease:Lease)->bool;
     fn ReadyState(lease:Lease)->string;
-    fn ExecuteBinary(lease:Lease,sql:string,parameters:List<pg.BinaryParameter>,maxColumns:int32,maxRows:int32,maxReplyBytes:int32)->pg.BinaryTable;
-    fn Begin(lease:Lease)->pg.Table;
-    fn Commit(lease:Lease)->pg.Table;
-    fn Rollback(lease:Lease)->pg.Table;
+    fn ExecuteBinary(lease:Lease,sql:string,parameters:List<Pg.BinaryParameter>,maxColumns:int32,maxRows:int32,maxReplyBytes:int32)->Pg.BinaryTable;
+    fn Begin(lease:Lease)->Pg.Table;
+    fn Commit(lease:Lease)->Pg.Table;
+    fn Rollback(lease:Lease)->Pg.Table;
     fn Release(lease:Lease)->ReleaseResult;
     fn Sweep()->int32;
     fn Stats()->PoolStats;
@@ -31,16 +31,16 @@ pub interface Pool {
 // synchronous admission and must return a fresh, unaliased session. Pool
 // never retains a connector or exposes its raw session.
 pub interface TrustedConnector {
-    fn Connect(nonce:string,timeoutMs:int32)->pg.Session;
+    fn Connect(nonce:string,timeoutMs:int32)->Pg.Session;
 }
 pub interface TrustedPoolEngine {
     fn AcquireWithConnector(nonce:string,connector:TrustedConnector)->Lease;
     fn IsActive(lease:Lease)->bool;
     fn ReadyState(lease:Lease)->string;
-    fn ExecuteBinary(lease:Lease,sql:string,parameters:List<pg.BinaryParameter>,maxColumns:int32,maxRows:int32,maxReplyBytes:int32)->pg.BinaryTable;
-    fn Begin(lease:Lease)->pg.Table;
-    fn Commit(lease:Lease)->pg.Table;
-    fn Rollback(lease:Lease)->pg.Table;
+    fn ExecuteBinary(lease:Lease,sql:string,parameters:List<Pg.BinaryParameter>,maxColumns:int32,maxRows:int32,maxReplyBytes:int32)->Pg.BinaryTable;
+    fn Begin(lease:Lease)->Pg.Table;
+    fn Commit(lease:Lease)->Pg.Table;
+    fn Rollback(lease:Lease)->Pg.Table;
     fn Release(lease:Lease)->ReleaseResult;
     fn Sweep()->int32;
     fn Stats()->PoolStats;
@@ -51,10 +51,10 @@ class localConnector implements TrustedConnector {
     private readonly user:string;
     private readonly database:string;
     private readonly password:string;
-    fn Connect(nonce:string,timeoutMs:int32)->pg.Session{return pg.ConnectLocalScram(self.address,self.user,self.database,self.password,nonce,timeoutMs);}
+    fn Connect(nonce:string,timeoutMs:int32)->Pg.Session{return Pg.ConnectLocalScram(self.address,self.user,self.database,self.password,nonce,timeoutMs);}
 }
 class poolSlot {
-    private session:pg.Session;
+    private session:Pg.Session;
     private leased:bool;
     private generation:int64;
     private idleSinceUs:int64;
@@ -63,8 +63,8 @@ class poolSlot {
         self.idleSinceUs=0;
     }
 }
-fn failedQuery(reason:string)->pg.BinaryTable{return new pg.BinaryTable{Ok:false,Error:reason,SqlState:"",UnknownOutcome:false,Ready:false,CommandTag:"",Columns:List.New(),Rows:List.New()};}
-fn failedTransaction(reason:string)->pg.Table{return new pg.Table{Ok:false,Columns:List.New(),Rows:List.New(),Nulls:List.New(),CommandTag:"",Ready:false,UnknownOutcome:false,Error:reason};}
+fn failedQuery(reason:string)->Pg.BinaryTable{return new Pg.BinaryTable{Ok:false,Error:reason,SqlState:"",UnknownOutcome:false,Ready:false,CommandTag:"",Columns:List.New(),Rows:List.New()};}
+fn failedTransaction(reason:string)->Pg.Table{return new Pg.Table{Ok:false,Columns:List.New(),Rows:List.New(),Nulls:List.New(),CommandTag:"",Ready:false,UnknownOutcome:false,Error:reason};}
 fn releaseResult(ok:bool,reused:bool,reason:string)->ReleaseResult{return new ReleaseResult{Ok:ok,Reused:reused,Reason:reason};}
 fn invalidLease(error:string)->Lease{return new Lease{Ok:false,Error:error,identity:"",index:-1,generation:0};}
 fn validIdentity(seed:string)->bool{
@@ -104,7 +104,7 @@ class poolState implements TrustedPoolEngine {
     }
     fn AcquireWithConnector(nonce:string,connector:TrustedConnector)->Lease{
         if(self.closed||self.error!=""){return invalidLease("pool_closed");}
-        if(!pg.ValidScramOptions("validation-user","validation-db","validation-secret",nonce,self.timeoutMs)){return invalidLease("invalid_nonce");}
+        if(!Pg.ValidScramOptions("validation-user","validation-db","validation-secret",nonce,self.timeoutMs)){return invalidLease("invalid_nonce");}
         if(self.generation==9223372036854775807){return invalidLease("generation_exhausted");}
         self.Sweep();
         var selected:int32=-1;
@@ -116,7 +116,7 @@ class poolState implements TrustedPoolEngine {
         if(!slot.session.Connected){
             const opened=connector.Connect(nonce,self.timeoutMs);
             if(!opened.Connected||opened.ReadyState!="idle"||opened.ClientEncoding!="UTF8"){
-                if(opened.Connected){pg.CloseSession(opened);}return invalidLease("connect_or_auth_failed");
+                if(opened.Connected){Pg.CloseSession(opened);}return invalidLease("connect_or_auth_failed");
             }
             slot.session=opened;
         }
@@ -130,20 +130,20 @@ class poolState implements TrustedPoolEngine {
     fn ReadyState(lease:Lease)->string{
         if(!self.IsActive(lease)){return "";}return self.slots.Get(lease.index).session.ReadyState;
     }
-    fn ExecuteBinary(lease:Lease,sql:string,parameters:List<pg.BinaryParameter>,maxColumns:int32,maxRows:int32,maxReplyBytes:int32)->pg.BinaryTable{
+    fn ExecuteBinary(lease:Lease,sql:string,parameters:List<Pg.BinaryParameter>,maxColumns:int32,maxRows:int32,maxReplyBytes:int32)->Pg.BinaryTable{
         if(!self.IsActive(lease)){return failedQuery("stale_lease");}
-        return pg.ExecuteBinary(self.slots.Get(lease.index).session,sql,parameters,maxColumns,maxRows,maxReplyBytes);
+        return Pg.ExecuteBinary(self.slots.Get(lease.index).session,sql,parameters,maxColumns,maxRows,maxReplyBytes);
     }
-    fn Begin(lease:Lease)->pg.Table{if(!self.IsActive(lease)){return failedTransaction("stale_lease");}return pg.BeginTransaction(self.slots.Get(lease.index).session);}
-    fn Commit(lease:Lease)->pg.Table{if(!self.IsActive(lease)){return failedTransaction("stale_lease");}return pg.CommitTransaction(self.slots.Get(lease.index).session);}
-    fn Rollback(lease:Lease)->pg.Table{if(!self.IsActive(lease)){return failedTransaction("stale_lease");}return pg.RollbackTransaction(self.slots.Get(lease.index).session);}
+    fn Begin(lease:Lease)->Pg.Table{if(!self.IsActive(lease)){return failedTransaction("stale_lease");}return Pg.BeginTransaction(self.slots.Get(lease.index).session);}
+    fn Commit(lease:Lease)->Pg.Table{if(!self.IsActive(lease)){return failedTransaction("stale_lease");}return Pg.CommitTransaction(self.slots.Get(lease.index).session);}
+    fn Rollback(lease:Lease)->Pg.Table{if(!self.IsActive(lease)){return failedTransaction("stale_lease");}return Pg.RollbackTransaction(self.slots.Get(lease.index).session);}
     fn Release(lease:Lease)->ReleaseResult{
         if(!self.IsActive(lease)){return releaseResult(false,false,"stale_lease");}
         const slot=self.slots.Get(lease.index);slot.leased=false;
         if(!slot.session.Connected||slot.session.ReadyState!="idle"||slot.session.ClientEncoding!="UTF8"||self.idleMs==0){slot.drop();return releaseResult(true,false,"discarded");}
         // Only a known-idle synchronized session may be reset. No retries,
         // and no reuse if any response/state/tag differs.
-        const reset=pg.ExecuteBinary(slot.session,"DISCARD ALL",List.New(),1,1,16384);
+        const reset=Pg.ExecuteBinary(slot.session,"DISCARD ALL",List.New(),1,1,16384);
         if(!reset.Ok||!reset.Ready||reset.CommandTag!="DISCARD ALL"||reset.Columns.Len()!=0||reset.Rows.Len()!=0||slot.session.ReadyState!="idle"||slot.session.ClientEncoding!="UTF8"){slot.drop();return releaseResult(true,false,"reset_failed");}
         slot.idleSinceUs=Time.NowUs();return releaseResult(true,true,"");
     }
@@ -157,10 +157,10 @@ class localPool implements Pool {
     fn Acquire(nonce:string)->Lease{return self.engine.AcquireWithConnector(nonce,new localConnector{address:self.address,user:self.user,database:self.database,password:self.password});}
     fn IsActive(lease:Lease)->bool{return self.engine.IsActive(lease);}
     fn ReadyState(lease:Lease)->string{return self.engine.ReadyState(lease);}
-    fn ExecuteBinary(lease:Lease,sql:string,parameters:List<pg.BinaryParameter>,maxColumns:int32,maxRows:int32,maxReplyBytes:int32)->pg.BinaryTable{return self.engine.ExecuteBinary(lease,sql,parameters,maxColumns,maxRows,maxReplyBytes);}
-    fn Begin(lease:Lease)->pg.Table{return self.engine.Begin(lease);}
-    fn Commit(lease:Lease)->pg.Table{return self.engine.Commit(lease);}
-    fn Rollback(lease:Lease)->pg.Table{return self.engine.Rollback(lease);}
+    fn ExecuteBinary(lease:Lease,sql:string,parameters:List<Pg.BinaryParameter>,maxColumns:int32,maxRows:int32,maxReplyBytes:int32)->Pg.BinaryTable{return self.engine.ExecuteBinary(lease,sql,parameters,maxColumns,maxRows,maxReplyBytes);}
+    fn Begin(lease:Lease)->Pg.Table{return self.engine.Begin(lease);}
+    fn Commit(lease:Lease)->Pg.Table{return self.engine.Commit(lease);}
+    fn Rollback(lease:Lease)->Pg.Table{return self.engine.Rollback(lease);}
     fn Release(lease:Lease)->ReleaseResult{return self.engine.Release(lease);}
     fn Sweep()->int32{return self.engine.Sweep();}
     fn Stats()->PoolStats{return self.engine.Stats();}
@@ -169,7 +169,7 @@ class localPool implements Pool {
 // Local plaintext SCRAM only; configuration remains private. Caller supplies
 // fresh unpredictable nonce for each acquisition; no automatic retries.
 pub fn NewLocalScramPool(address:string,user:string,database:string,password:string,identitySeed:string,capacity:int32,timeoutMs:int32,idleMs:int32)->Pool{
-    const valid=localEndpoint(address)&&pg.ValidScramOptions(user,database,password,"validation-only-00000000",timeoutMs);
+    const valid=localEndpoint(address)&&Pg.ValidScramOptions(user,database,password,"validation-only-00000000",timeoutMs);
     var count:int32=0;if(valid){count=capacity;}
     const engine=NewTrustedPoolEngine(identitySeed,count,timeoutMs,idleMs);
     var secret="";var selectedAddress="";var selectedUser="";var selectedDatabase="";
@@ -181,6 +181,6 @@ pub fn NewLocalScramPool(address:string,user:string,database:string,password:str
 pub fn NewTrustedPoolEngine(identitySeed:string,capacity:int32,timeoutMs:int32,idleMs:int32)->TrustedPoolEngine{
     const valid=validIdentity(identitySeed)&&capacity>=1&&capacity<=64&&timeoutMs>=1&&timeoutMs<=60000&&idleMs>=0&&idleMs<=600000;
     const slots:List<poolSlot> = List.New();var count:int32=0;var error="invalid_pool_options";var identity="";
-    if(valid){count=capacity;error="";identity=Crypto.Sha256("wang-pg-pool/1:"+identitySeed);for i in 0..capacity{slots.Push(new poolSlot{session:pg.ClosedSession("",timeoutMs),leased:false,generation:0,idleSinceUs:0});}}
+    if(valid){count=capacity;error="";identity=Crypto.Sha256("wang-pg-pool/1:"+identitySeed);for i in 0..capacity{slots.Push(new poolSlot{session:Pg.ClosedSession("",timeoutMs),leased:false,generation:0,idleSinceUs:0});}}
     return new poolState{identity:identity,capacity:count,timeoutMs:timeoutMs,idleMs:idleMs,slots:slots,closed:!valid,error:error,generation:0};
 }
